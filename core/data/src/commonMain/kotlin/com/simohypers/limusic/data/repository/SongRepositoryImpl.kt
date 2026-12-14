@@ -97,6 +97,12 @@ internal class SongRepositoryImpl(
 
     override suspend fun insertSongs(songs: List<SongEntity>) = withContext(Dispatchers.IO) { localDataSource.insertSongs(songs) }
 
+    override suspend fun queueOfflineDownloads(songs: List<SongEntity>) =
+        withContext(Dispatchers.IO) { localDataSource.queueOfflineDownloads(songs) }
+
+    override suspend fun pendingOfflineDownloads(): List<SongEntity> =
+        withContext(Dispatchers.IO) { localDataSource.pendingOfflineDownloads() }
+
     override suspend fun updateDownloadStates(
         videoIds: List<String>,
         downloadState: Int,
@@ -105,8 +111,10 @@ internal class SongRepositoryImpl(
     override suspend fun reconcileDownloads(
         active: List<String>,
         completed: List<String>,
+        preserveQueued: Boolean,
     ) = withContext(Dispatchers.IO) {
-        localDataSource.resetStaleDownloads(active)
+        if (preserveQueued) localDataSource.resetStaleOfflineTransfers(active)
+        else localDataSource.resetStaleDownloads(active)
         localDataSource.updateDownloadStates(completed, DownloadState.STATE_DOWNLOADED)
     }
 

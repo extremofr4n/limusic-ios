@@ -17,6 +17,11 @@ import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -90,6 +95,13 @@ internal class AvPlayerMediaPlayer(
     // The handler calls into the player from the main thread and AVPlayer wants its item swapped
     // there too; stream resolution is the only thing that leaves it.
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private var offlineLease: String? = null
+    private val leaseCleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private fun releaseOfflineLease() {
+        val path = offlineLease ?: return
+        offlineLease = null
+        leaseCleanup.launch { IosOfflineStore.release(path) }
+    }
     private var resolveJob: Job? = null
     private var preResolveJob: Job? = null
 
@@ -149,6 +161,7 @@ internal class AvPlayerMediaPlayer(
         playerItem = null
         detachItemObserver()
         player.replaceCurrentItemWithPlayerItem(null)
+        releaseOfflineLease()
         player.pause()
         player.seekToTime(CMTimeMakeWithSeconds(0.0, 600))
         setState(PlayerConstants.STATE_IDLE)
@@ -270,6 +283,7 @@ internal class AvPlayerMediaPlayer(
         playerItem = null
         detachItemObserver()
         player.replaceCurrentItemWithPlayerItem(null)
+        releaseOfflineLease()
         setState(PlayerConstants.STATE_IDLE)
         notifyTimeline()
     }
@@ -430,6 +444,7 @@ internal class AvPlayerMediaPlayer(
         }
         player.pause()
         player.replaceCurrentItemWithPlayerItem(null)
+        releaseOfflineLease()
         if (IosPlayback.player === player) IosPlayback.player = null
         items = emptyList()
         index = -1
@@ -455,6 +470,7 @@ internal class AvPlayerMediaPlayer(
         detachItemObserver()
         playerItem = null
         player.replaceCurrentItemWithPlayerItem(null)
+        releaseOfflineLease()
 
         setState(PlayerConstants.STATE_BUFFERING)
         notifyLoading(true)
@@ -466,19 +482,39 @@ internal class AvPlayerMediaPlayer(
         // trip (AVPlayer cannot read youtube.com itself), so it happens off this call.
         resolveJob =
             scope.launch {
-                val url =
-                    try {
-                        resolveUri(item)
-                    } catch (c: CancellationException) {
-                        throw c
-                    } catch (t: Throwable) {
-                        Logger.e("AvPlayer", "resolve failed for ${item.mediaId}: ${t.message}")
-                        null
+                var acquired: String? = null
+                try {
+                    val raw = item.uri?.takeIf { it.isNotBlank() } ?: item.mediaId
+                    val local = if (!raw.startsWith(MERGING_DATA_TYPE.VIDEO)) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { IosOfflineStore.acquire(item.mediaId) }.getOrNull()
+                                .also { acquired = it }
+                        }
+                    } else null
+                    val url = local ?: resolveUri(item, allowOffline = false)
+                    currentCoroutineContext().ensureActive()
+                    if (stopped || index != newIndex || items.getOrNull(newIndex)?.mediaId != item.mediaId)
+                        return@launch
+                    if (url == null) {
+                        failLoad(item, "Aucun flux lisible pour ${item.mediaId}")
+                    } else {
+                        offlineLease = acquired
+                        acquired = null
+                        playResolved(newIndex, item, url)
                     }
-                if (url == null) {
-                    failLoad(item, "Aucun flux lisible pour ${item.mediaId}")
-                } else {
-                    playResolved(newIndex, item, url)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Throwable) {
+                    if (index == newIndex) {
+                        releaseOfflineLease()
+                        failLoad(item, "Aucun flux lisible pour ${item.mediaId}")
+                    }
+                } finally {
+                    // A cancelled resolver can finish acquiring a link before cancellation is
+                    // delivered back to main. Always clean that untransferred lease.
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        acquired?.let { IosOfflineStore.release(it) }
+                    }
                 }
             }
 
@@ -519,8 +555,11 @@ internal class AvPlayerMediaPlayer(
      * sandbox paths for files, or already-resolved http(s)/HLS URLs. Only the first kind needs a
      * lookup: the format row is reused until it expires, then YouTube is asked again.
      */
-    private suspend fun resolveUri(item: GenericMediaItem): String? {
+    private suspend fun resolveUri(item: GenericMediaItem, allowOffline: Boolean = true): String? {
         val raw = item.uri?.takeIf { it.isNotBlank() } ?: item.mediaId
+        if (allowOffline && !raw.startsWith(MERGING_DATA_TYPE.VIDEO)) {
+            withContext(Dispatchers.IO) { IosOfflineStore.pathFor(item.mediaId) }?.let { return it }
+        }
         if (raw.startsWith("http://") || raw.startsWith("https://") || raw.startsWith("file://")) return raw
 
         val isVideo = raw.startsWith(MERGING_DATA_TYPE.VIDEO)

@@ -1,9 +1,11 @@
+import Foundation
 import SwiftUI
 import UIKit
 import ComposeApp
 
 @main
 struct LimusicApp: App {
+    @UIApplicationDelegateAdaptor(DownloadAppDelegate.self) private var downloadDelegate
     var body: some Scene {
         WindowGroup {
             ComposeRoot()
@@ -24,4 +26,25 @@ struct ComposeRoot: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+}
+
+final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        MainViewControllerKt.handleBackgroundDownloads(identifier: identifier, completion: DownloadCompletion(completionHandler))
+    }
+}
+
+/// Kotlin retains this object until the background event drain. UIKit completion is once, on main.
+final class DownloadCompletion: NSObject, BackgroundDownloadCompletion {
+    private var callback: (() -> Void)?
+    init(_ callback: @escaping () -> Void) { self.callback = callback; super.init() }
+    func complete() {
+        DispatchQueue.main.async {
+            guard let callback = self.callback else { return }
+            self.callback = nil
+            callback()
+        }
+    }
 }
