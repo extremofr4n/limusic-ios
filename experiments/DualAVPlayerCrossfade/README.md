@@ -40,3 +40,8 @@ Required evidence before any production-backend decision:
 All native/audio acceptance is UNVERIFIED. Failure of this probe is a result to record,
 not a reason to replace the production backend or weaken the criteria. Owner approval
 and independent review remain necessary before any production integration or merge.
+
+The baseline toolchain/app integration has now passed per owner-reviewed artifacts.
+That does not validate this experiment. See AUDIO-FEASIBILITY.md for the next isolated
+native/physical gates and EQ measurement proposal. XCTest now has five probe/envelope
+fixtures; none has executed in this Linux session. No CI run is requested or approved.
