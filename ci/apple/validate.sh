@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GPL-3.0. Shared by GitHub Actions and the unactivated Codemagic proposal.
+# GPL-3.0. Shared by GitHub Actions and manual Codemagic validation.
 set -euo pipefail
 pipeline_dir="$(cd "$(dirname "$0")" && pwd)"
 source_dir="$(cd "${1:?source checkout required}" && pwd)"

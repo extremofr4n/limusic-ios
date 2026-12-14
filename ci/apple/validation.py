@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Fail-closed, provider-independent native validation evidence checks (GPL-3.0)."""
 import argparse
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import json
+import os
 from pathlib import Path
 import re
 import sys
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -20,25 +24,108 @@ def active_runs(runs, current_id=None):
             and r.get("path", "").split("@")[0] in APPLE_WORKFLOWS]
 
 
+class GuardError(RuntimeError):
+    """Safe user-facing diagnostics; never include request headers or raw API bodies."""
+
+
+def api_failure(error, authenticated):
+    # Inspect only to classify, never print the response body (or Authorization header).
+    try:
+        body = error.read(8192).decode("utf-8", errors="replace").lower()
+    finally:
+        error.close()
+    headers = error.headers or {}
+    limited = (error.code == 429 or (error.code == 403 and (
+        headers.get("X-RateLimit-Remaining") == "0" or headers.get("Retry-After")
+        or "rate limit" in body or "secondary rate" in body)))
+    mode = "authenticated" if authenticated else "anonymous"
+    prefix = f"GitHub API HTTP {error.code} ({mode}); duplicate-build status is UNKNOWN. "
+    if limited:
+        timing = []
+        retry = headers.get("Retry-After", "")
+        if retry.isdigit():
+            timing.append(f"Retry-After: {int(retry)} seconds")
+        elif retry:
+            try:
+                instant = parsedate_to_datetime(retry).astimezone(timezone.utc)
+                timing.append("retry after: " + instant.isoformat())
+            except (TypeError, ValueError, OverflowError):
+                pass
+        reset = headers.get("X-RateLimit-Reset", "")
+        if reset.isdigit():
+            try:
+                instant = datetime.fromtimestamp(int(reset), timezone.utc)
+                timing.append("quota reset: " + instant.isoformat())
+            except (ValueError, OverflowError, OSError):
+                pass
+        advice = ("Wait for the quota/secondary limit to recover before retrying manually. "
+                  if authenticated else
+                  "Set the secure LIMUSIC_GITHUB_READ_TOKEN variable with repository Actions: read, "
+                  "or wait for the anonymous quota to reset before retrying manually. ")
+        return GuardError(prefix + "Rate limited. " + advice +
+                          ("; ".join(timing) + ". " if timing else "") +
+                          "Stopped without retries or sleeps; no build is allowed to proceed.")
+    if error.code == 401:
+        advice = "Replace the invalid/expired secure token; do not fall back to anonymous access."
+    elif error.code in (403, 404):
+        advice = ("Check token expiry, selected repository and Actions: read permission. "
+                  "A forbidden/not-found response is not evidence that no builds are active.")
+    else:
+        advice = "Check GitHub availability and retry manually when the API is healthy."
+    return GuardError(prefix + advice + " Stopped without retries.")
+
+
 def check_no_active(repository, current_id=None):
-    # Public read-only API: no token, provider account or billing permissions needed.
-    blocked = []
-    for status in sorted(ACTIVE):
-        page = 1
-        while True:
-            url = (f"https://api.github.com/repos/{repository}/actions/runs"
-                   f"?status={status}&per_page=100&page={page}")
-            request = urllib.request.Request(url, headers={"User-Agent": "Limusic-native-validation"})
-            with urllib.request.urlopen(request, timeout=30) as response:
-                runs = json.load(response)["workflow_runs"]
-            blocked.extend(active_runs(runs, current_id))
-            if len(runs) < 100:
-                break
-            page += 1
-    if blocked:
-        raise ValueError("An Apple attempt is already active; do not duplicate it: " +
-                         ", ".join(str(r["id"]) for r in blocked))
-    print("No other active GitHub Apple attempts found. Check external-provider attempts manually.")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        raise GuardError("Expected a GitHub owner/repository name")
+    token = os.environ.get("LIMUSIC_GITHUB_READ_TOKEN", "").strip()
+    if any(ch.isspace() or ord(ch) > 127 for ch in token):
+        raise GuardError("Secure token contains invalid whitespace/non-ASCII characters; "
+                         "correct LIMUSIC_GITHUB_READ_TOKEN before retrying.")
+    headers = {"User-Agent": "Limusic-native-validation", "Accept": "application/vnd.github+json",
+               "X-GitHub-Api-Version": "2022-11-28"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    scanned = 0
+    # One unfiltered request normally replaces five per-status requests. Inspect every page:
+    # an older queued run may sit behind recently completed runs. Never silently truncate.
+    for page in range(1, 11):
+        url = f"https://api.github.com/repos/{repository}/actions/runs?per_page=100&page={page}"
+        request = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=15) as response:
+                data = json.load(response)
+                link = response.headers.get("Link", "")
+        except urllib.error.HTTPError as error:
+            raise api_failure(error, bool(token)) from None
+        except (urllib.error.URLError, TimeoutError, OSError):
+            raise GuardError("GitHub API unreachable; duplicate-build status is UNKNOWN. "
+                             "Check network/TLS and retry manually. No automatic retries.") from None
+        except (ValueError, UnicodeError):
+            raise GuardError("Invalid GitHub API JSON; duplicate-build status is UNKNOWN.") from None
+        if (not isinstance(data, dict) or not isinstance(data.get("workflow_runs"), list)
+                or type(data.get("total_count")) is not int):
+            raise GuardError("Incomplete GitHub API response; duplicate-build status is UNKNOWN.")
+        runs = data["workflow_runs"]
+        for run in runs:
+            if (not isinstance(run, dict) or not isinstance(run.get("id"), int)
+                    or not isinstance(run.get("path"), str)
+                    or run.get("status") not in ACTIVE | {"completed"}):
+                raise GuardError("Unknown GitHub run schema/status; duplicate-build status is UNKNOWN.")
+        blocked = active_runs(runs, current_id)
+        if blocked:
+            raise GuardError("An Apple attempt is already active; do not duplicate it: " +
+                             ", ".join(str(r["id"]) for r in blocked))
+        scanned += len(runs)
+        has_next = bool(re.search(r';\s*rel="next"', link))
+        if not has_next:
+            if data["total_count"] != scanned:
+                raise GuardError("Incomplete/changing GitHub run listing; duplicate-build status is UNKNOWN.")
+            print(f"No other active GitHub Apple attempts found ({page} request(s), {scanned} runs, "
+                  f"{'authenticated' if token else 'anonymous'}). Check external-provider attempts manually.")
+            return
+    raise GuardError("GitHub listing exceeds the 10-page safety budget; duplicate-build status is UNKNOWN. "
+                     "Review the guard's pagination budget before retrying; no build may proceed.")
 
 
 def simulator(data):
@@ -96,5 +183,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, KeyError) as error:
+    except (ValueError, KeyError, GuardError) as error:
         sys.exit(str(error))

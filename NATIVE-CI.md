@@ -1,5 +1,13 @@
 # First native build and test artifact
 
+**Latest retry instructions:** [Codemagic rate-limit recovery](ci/apple/CODEMAGIC-RETRY.md).
+The owner reports Codemagic allocated M2 hardware and checked out the repository,
+then build 6b20677d6ec480f3788ed555 hit anonymous GitHub API rate limiting. The
+previous GitHub attempt 49402516233 is now independently verified cancelled.
+The guard now supports an optional secure token, normally one request per check,
+and explicit fail-closed rate diagnostics; no automatic retries or new build launches.
+Earlier queue/activation observations below are historical snapshots.
+
 ## Verified infrastructure evidence — 14 December 2026
 
 The existing [run 49398773857](https://github.com/extremofr4n/limusic-ios/actions/runs/49398773857)
@@ -146,14 +154,16 @@ iOS downloads/storageStats remain disabled on all selected source commits.
 The proposed `codemagic.yaml` has a manual-only `baseline-native` workflow on
 `mac_mini_m2`, Xcode 26.0, Java 21 and a 90-minute cap. It clones the pinned public
 baseline, uses the **same** scripts/overlays, executes tests before IPA packaging,
-and collects artifacts. No webhooks/triggers, signing identities, secret groups,
-App Store publishing or paid resource settings are configured. The public GitHub
+and collects artifacts. No webhooks/triggers or signing identities,
+App Store publishing or paid resource settings are configured. An application-scoped
+limusic_ci_readonly group now supplies the optional API token (see retry guide). The GitHub
 API guard rejects an existing GitHub Apple attempt; the operator must also check
 for a live Codemagic/CircleCI attempt. Cross-provider locking cannot be guaranteed
 by a GitHub-only guard.
 
-**Not activated:** no account signup, repository app installation, credentials,
-charges or provider run were performed. Before activating, the owner must verify
+**Original proposal checkpoint:** no account signup, repository app installation, credentials,
+charges or provider run were performed by Codex. The owner has since run Codemagic;
+see the latest retry instructions above. Before activating, the owner must verify
 personal free-plan eligibility and disabled billing, select only this repository
 with minimum permissions, and manually choose this proposal branch/workflow.
 Do not change repository-wide security permissions. Vendor-side YAML validation

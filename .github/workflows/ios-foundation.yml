@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # Serialize attempts; never cancel an existing run. Preflight also checks other branches/workflows.
 concurrency:
@@ -36,6 +37,7 @@ jobs:
         env:
           REPOSITORY: ${{ github.repository }}
           CURRENT_RUN: ${{ github.run_id }}
+          LIMUSIC_GITHUB_READ_TOKEN: ${{ github.token }}
         run: python3 ci/apple/validation.py no-active "$REPOSITORY" --current-id "$CURRENT_RUN"
       - name: Select immutable reviewed source
         id: source
@@ -65,14 +67,12 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
       - name: Prepare required tools
-        run: |
-          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
-          test -n "$ANDROID_HOME"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;37.0.0"
+        run: bash ci/apple/prepare-tools.sh
       - name: Recheck before compiling
         env:
           REPOSITORY: ${{ github.repository }}
           CURRENT_RUN: ${{ github.run_id }}
+          LIMUSIC_GITHUB_READ_TOKEN: ${{ github.token }}
         run: python3 ci/apple/validation.py no-active "$REPOSITORY" --current-id "$CURRENT_RUN"
       - name: Compile Kotlin, run native tests, then optionally build IPA
         env:

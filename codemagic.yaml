@@ -1,10 +1,13 @@
-# Unactivated fallback proposal. No automatic triggers, secrets, signing or publishing.
+# Manual native validation. No automatic triggers, signing or publishing.
+# Create the application-scoped group below before retrying; store its token as Secure.
 workflows:
   baseline-native:
     name: Limusic pinned baseline native validation
     instance_type: mac_mini_m2
     max_build_duration: 90
     environment:
+      groups:
+        - limusic_ci_readonly
       xcode: "26.0"
       java: 21
       vars:
@@ -15,11 +18,11 @@ workflows:
       - name: Prepare tools and pinned source
         script: |
           set -euo pipefail
-          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
-          test -n "$ANDROID_HOME"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;37.0.0"
-          git clone --no-checkout https://github.com/extremofr4n/limusic-ios.git native-source
-          git -C native-source checkout --detach "$(python3 ci/apple/validation.py source baseline)"
+          bash ci/apple/prepare-tools.sh
+          git init native-source
+          git -C native-source remote add origin https://github.com/extremofr4n/limusic-ios.git
+          git -C native-source fetch --depth=1 origin "$(python3 ci/apple/validation.py source baseline)"
+          git -C native-source checkout --detach FETCH_HEAD
       - name: Compile, execute tests, then package unsigned IPA
         script: |
           set -euo pipefail
