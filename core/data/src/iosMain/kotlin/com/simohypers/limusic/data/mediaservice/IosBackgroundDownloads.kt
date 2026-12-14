@@ -35,6 +35,7 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
                     if (isSafeOfflineId(id) && IosOfflineStore.expected(id, task.taskIdentifier.toLong()) != null) {
                         tasks[id] = task
                         progress[id] = 0f
+                        if (paused) task.suspend() else task.resume()
                     } else task.cancel()
                 }
             }
@@ -103,7 +104,9 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
             val playable = asset.playable && asset.tracksWithMediaType(AVMediaTypeAudio).isNotEmpty() &&
                 duration.isFinite() && duration > 0
             check(canCommitOfflineAudio(response?.statusCode?.toInt() ?: 0, expected, actual, playable))
-            check(tasks[id] == downloadTask) // A cancelled or superseded task cannot promote a file.
+            // The durable task ID is authoritative even if delivery precedes getAllTasks
+            // on a background relaunch. Cancellation/retry removes or replaces this record.
+            check(IosOfflineStore.expected(id, downloadTask.taskIdentifier.toLong()) == expected)
             IosOfflineStore.commit(id, partial)
         }.isSuccess
         if (success) done++ else { failed++; IosOfflineStore.remove(id) }
