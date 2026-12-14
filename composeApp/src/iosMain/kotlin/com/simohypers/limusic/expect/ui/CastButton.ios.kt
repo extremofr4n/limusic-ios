@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.viewinterop.UIKitInteropInteractionMode
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitView
@@ -50,8 +51,12 @@ internal fun createAudioRoutePicker(tint: Color): AVRoutePickerView =
         // Keep Apple's activeTintColor/selected-state presentation and localized route list.
     }
 
-internal fun Color.routePickerColor(): UIColor =
-    UIColor(red = red.toDouble(), green = green.toDouble(), blue = blue.toDouble(), alpha = alpha.toDouble())
+internal fun Color.routePickerColor(): UIColor {
+    // UIColor's RGB initializer expects sRGB components, including for cover-derived colors.
+    val srgb = convert(ColorSpaces.Srgb)
+    return UIColor(red = srgb.red.toDouble(), green = srgb.green.toDouble(),
+        blue = srgb.blue.toDouble(), alpha = srgb.alpha.toDouble())
+}
 
 @Composable
 actual fun rememberCastReceivers(discover: Boolean): CastReceivers =
