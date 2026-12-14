@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="download_restoration_failed">Downloads could not be restored. Resume to try again.</string>
     <string name="subscribers">%1$s subscribers</string>
     <string name="view_count">%1$s views</string>
     <string name="liked">Liked</string>
