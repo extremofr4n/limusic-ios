@@ -66,6 +66,12 @@ jobs:
         working-directory: iosApp
         run: xcodegen generate
 
+      - name: Test the widget snapshot
+        run: |
+          swiftc iosApp/SharedWidget/WidgetSnapshot.swift iosApp/SharedWidget/WidgetReloadGate.swift iosApp/WidgetTests/WidgetSnapshotChecks.swift \
+            -o "$RUNNER_TEMP/limusic-widget-checks"
+          "$RUNNER_TEMP/limusic-widget-checks"
+
       # Release links the whole Compose app in one whole-program pass. On the old 7 GB arm64
       # runner that pass died with 5 GB of heap, and at 8 GB on this 14 GB runner the static
       # initializer call-graph phase still hit "GC overhead limit exceeded". The lean-release flag
@@ -101,6 +107,10 @@ jobs:
         run: |
           APP="$(find build/Build/Products -maxdepth 2 -name '*.app' -print -quit)"
           test -n "$APP"
+          WIDGET="$APP/PlugIns/LimusicWidget.appex"
+          test -x "$WIDGET/LimusicWidget"
+          test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw -o - "$WIDGET/Info.plist")" \
+            = "com.apple.widgetkit-extension"
           mkdir -p Payload
           cp -R "$APP" Payload/
           zip -qry Limusic-unsigned.ipa Payload
