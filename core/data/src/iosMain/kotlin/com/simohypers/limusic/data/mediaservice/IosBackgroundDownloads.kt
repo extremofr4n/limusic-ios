@@ -59,16 +59,22 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
         session.getAllTasksWithCompletionHandler { saved ->
             worker.launch { state {
                 try {
-                    saved.orEmpty().filterIsInstance<NSURLSessionDownloadTask>().forEach { task ->
-                        task.taskDescription?.let { id ->
-                            if (isSafeOfflineId(id) && IosOfflineStore.expected(id, task.taskIdentifier.toLong()) != null) {
-                                tasks[id] = task
-                                if (id !in progress) progress[id] = 0f
-                                if (task.state == NSURLSessionTaskStateSuspended) paused = true
-                                // Observe running/suspended tasks. Restoration NEVER restarts them.
-                            } else task.cancel()
-                        }
+                    class SessionTransfer(val native: NSURLSessionDownloadTask) : RestorableTransfer {
+                        override val videoId get() = native.taskDescription
+                        override val taskId get() = native.taskIdentifier.toLong()
+                        override val suspended get() = native.state == NSURLSessionTaskStateSuspended
+                        override fun cancel() { native.cancel() }
                     }
+                    val inventory = saved.orEmpty().filterIsInstance<NSURLSessionDownloadTask>().map { SessionTransfer(it) }
+                    restoreTransferInventory(inventory,
+                        owns = { id, task -> IosOfflineStore.expected(id, task) != null },
+                        retain = { transfer ->
+                            val id = requireNotNull(transfer.videoId)
+                            tasks[id] = (transfer as SessionTransfer).native
+                            if (id !in progress) progress[id] = 0f
+                            if (transfer.suspended) paused = true
+                        },
+                    )
                     IosOfflineStore.refreshArtwork()
                     publish()
                 } finally {

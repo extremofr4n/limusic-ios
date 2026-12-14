@@ -71,7 +71,8 @@ The iOS Coil interceptor awaits an I/O-worker URL -> local file lookup, includin
 initial index loading, avoiding a cold-start race without main-thread file I/O or
 database thumbnail rewriting. Caller cache keys are preserved, and failed local decoding
 falls back to the original request. The APIs were checked against Coil 3.6.3 source. Unknown hosts are skipped; optional failures
-never invalidate audio. Missing/failed metadata is retried on later app startup.
+never invalidate audio. Missing metadata retries in-process under the bounded policy below; later startup or
+explicit Resume can start another bounded cycle.
 This does not guarantee every song has artwork/lyrics available offline. Deletion
 cancels metadata work and verifies the audio receipt again before committing art.
 
@@ -100,3 +101,30 @@ disk-full faults at every promotion stage; receipt corruption and orphan cleanup
 quality/Wi-Fi changes mid-transfer; performance with a large library. Main-thread work
 has been removed by design, but responsiveness and completion ordering are unmeasured.
 No capability flag may be enabled before these native/device acceptance gates pass.
+
+## Independent review: restoration and optional retries
+
+Public download requests now await the first native task inventory/reconciliation.
+OfflineRequestState, used by the handler, prevents resolution before that barrier,
+for running/suspended native IDs, completed audio and already-resolving IDs. A stale
+resolution finishing after cancellation cannot change or clear a newer retry's state.
+The native inventory adapter has no resolver/factory/resume capability: it only retains
+owned task snapshots or cancels stale ones. Scripted iOS relaunch fixtures cover both
+running and suspended inventories, repeated restoration, and stale task ownership.
+These are native unit fixtures, NOT real OS relaunch tests; they are still unrun.
+
+Optional lyrics and artwork have independent success state and a three-attempt budget
+per cycle. Each missing component is tried at most three times with 2s/10s backoffs;
+each fetch has a 20s timeout. Successful components are not re-fetched within the cycle.
+Unsupported/no artwork or disabled lyrics providers are skipped, not retried forever.
+Failures are returned as results instead of silently reported as retained. Deletion
+cancels waits/fetches. Exhausted cycles stop; foreground Resume retries exhausted IDs
+with one fresh bounded cycle, as does a new process. No infinite timer/retry loop.
+Native background response/timeout behavior remains unverified.
+
+Linux execution after this review: OfflineRecoveryTest (5) plus existing
+OfflineTransferPolicyTest (5) PASSED: 10 tests, no failures/errors/skips; eight Gradle
+tasks (seven executed). Retry tests inject a fake delay collector, so no wall-clock
+wait or external API is required. Native lease tests additionally cover two independent
+playback links and idempotent cleanup; real AVPlayer stop/cancel cleanup remains a
+macOS/device acceptance gate. See OFFLINE-VALIDATION.md for platform boundaries.

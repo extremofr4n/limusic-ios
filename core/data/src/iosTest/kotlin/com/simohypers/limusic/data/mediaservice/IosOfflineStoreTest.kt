@@ -9,6 +9,26 @@ import okio.Path.Companion.toPath
 
 /** Receipt integrity tests, not proof of AVAsset decoding/background-session behavior. */
 class IosOfflineStoreTest {
+    @Test fun independentPlaybackLeasesCleanUpExactlyOnce() {
+        val id = "offline_two_leases_fixture"
+        val fs = FileSystem.SYSTEM
+        val held = mutableListOf<String>()
+        IosOfflineStore.remove(id)
+        try {
+            val partial = IosOfflineStore.file(id, "part")
+            fs.write(partial) { writeUtf8("fixture-payload") }
+            IosOfflineStore.commit(id, partial)
+            repeat(2) { held += assertNotNull(IosOfflineStore.acquire(id)) }
+            assertNotEquals(held[0], held[1])
+            IosOfflineStore.remove(id)
+            IosOfflineStore.release(held[0])
+            IosOfflineStore.release(held[0]) // Idempotent cleanup, including cancellation.
+            assertFalse(fs.exists(held[0].toPath()))
+            assertTrue(fs.exists(held[1].toPath()))
+            IosOfflineStore.release(held[1])
+            assertFalse(fs.exists(held[1].toPath()))
+        } finally { held.forEach(IosOfflineStore::release); IosOfflineStore.remove(id) }
+    }
     @Test fun generatedMediaDirectoryIsExcludedFromBackup() {
         val root = IosOfflineStore.file("backup_test_fixture", "part").parent!!
         val values = NSURL.fileURLWithPath(root.toString())
