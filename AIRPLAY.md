@@ -101,3 +101,11 @@ Source commit ac63c4d5d380c9d23d9b858825593f371705bfb6:
 - Apple foundation plus native test-source compilation dispatched: https://github.com/extremofr4n/limusic-ios/actions/runs/49339603717 (queued at recording).
 - Feature Debug IPA dispatched: https://github.com/extremofr4n/limusic-ios/actions/runs/49339612053 (queued at recording).
 - Native tests were not run; AirPlay audio/session/device behavior remains unverified. Subsequent documentation-only commits do not change the tested source/build tree.
+
+## Independent review follow-up
+
+CI now boots an available iPhone simulator on the ARM64 macos-15 job and executes the two native tests, with XML artifacts. The Gradle simulator run uses the selected UDID. UIKit assertions explicitly switch to Dispatchers.Main.immediate and assert NSThread.isMainThread. Execution is still pending hosted-runner availability. This replaces the earlier compile-only validation plan.
+
+Source inspection confirmed iOS currently inherits an empty audioOutputs list, so no duplicate generic system row exists today. The shared sheet now also excludes generic local output rows on iOS, preventing future duplication beside the native picker. Android rows are untouched.
+
+AVAudioSession category Playback already supports AirPlay audio output on iOS 16; the AllowAirPlay option is intended for PlayAndRecord and is not needed here. No category/options change was made. NowPlayingBridge's old-device-unavailable safety pause remains unchanged. Native accessibility forwarding, theme RGBA bridging and direct UIKit touch handling were inspected and native configuration tests cover tint/background. Actual picker presentation, VoiceOver focus, theme appearance and audible routing still require simulator/device interaction; no such pass is claimed.

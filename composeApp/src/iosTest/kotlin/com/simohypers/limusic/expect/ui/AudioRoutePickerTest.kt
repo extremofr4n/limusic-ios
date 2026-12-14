@@ -7,11 +7,15 @@ import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import platform.UIKit.UIColor
+import platform.Foundation.NSThread
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 /** Native integration checks; requires an Apple simulator/device test runner. */
 class AudioRoutePickerTest {
     @Test
-    fun audioPickerUsesTransparentBackgroundAndThemeTint() {
+    fun audioPickerUsesTransparentBackgroundAndThemeTint() = onMain {
         val tint = Color(0.2f, 0.4f, 0.6f, 0.8f)
         val picker = createAudioRoutePicker(tint)
         assertFalse(picker.prioritizesVideoDevices)
@@ -20,9 +24,16 @@ class AudioRoutePickerTest {
     }
 
     @Test
-    fun themeColorConversionPreservesAlpha() {
+    fun themeColorConversionPreservesAlpha() = onMain {
         // Exercise the UIColor bridge independently of a route/receiver being available.
         val color = Color(0.25f, 0.5f, 0.75f, 0.5f).routePickerColor()
         assertTrue(color.isEqual(UIColor(red = 0.25, green = 0.5, blue = 0.75, alpha = 0.5)))
+    }
+}
+
+private fun onMain(block: () -> Unit) = runBlocking {
+    withContext(Dispatchers.Main.immediate) {
+        assertTrue(NSThread.isMainThread)
+        block()
     }
 }

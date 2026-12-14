@@ -186,6 +186,9 @@ internal fun ImmersiveOutputSheet(
                         )
                     }
                 }
+                // iOS's native picker owns ALL local system routes. Do not also render
+                // a generic row if a future backend publishes audioOutputs on iOS.
+                if (getPlatform() != Platform.iOS) {
                 outputs.forEach { output ->
                     val playingHere = output.isActive && !castState.isRemote && !link.controlling
                     OutputRow(
@@ -204,6 +207,7 @@ internal fun ImmersiveOutputSheet(
                             closeSheet()
                         },
                     )
+                }
                 }
                 if (cast.receivers.isNotEmpty()) {
                     HorizontalDivider(
