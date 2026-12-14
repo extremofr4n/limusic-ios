@@ -119,10 +119,14 @@ internal class IosDownloadHandler(
     }
     override suspend fun downloadTracks(songs: List<SongEntity>): List<String> = withContext(scope.coroutineContext) {
         val (valid, invalid) = songs.distinctBy { it.videoId }.partition { isSafeOfflineId(it.videoId) }
-        restoration.awaitReady()
         val claims = stateLock.withLock {
             if (restoration.state.value != OfflineRestorePhase.READY) {
-                valid.forEach { deferredRequests[it.videoId] = it }
+                // Persist user intent BEFORE the inventory barrier. A failed restoration or
+                // process exit must not lose requests accepted by the existing collection UI.
+                // This writes Room only: it never resolves streams or creates native transfers.
+                val pending = valid.filter { IosOfflineStore.pathFor(it.videoId) == null }
+                songs.queueOfflineDownloads(pending)
+                pending.forEach { deferredRequests[it.videoId] = it }
                 return@withContext invalid.map { it.videoId }
             }
             admit(valid)
