@@ -8,6 +8,7 @@ import androidx.room.RoomRawQuery
 import androidx.room.Transaction
 import androidx.room.Update
 import com.simohypers.limusic.domain.data.entities.AlbumEntity
+import com.simohypers.limusic.domain.data.entities.DownloadState
 import com.simohypers.limusic.domain.data.entities.ArtistEntity
 import com.simohypers.limusic.domain.data.entities.ArtistMotionEntity
 import com.simohypers.limusic.domain.data.entities.AutoEqCurveEntity
@@ -468,6 +469,21 @@ interface DatabaseDao {
 
     @Query("UPDATE song SET downloadState = 0 WHERE downloadState IN (1, 2) AND videoId NOT IN (:active)")
     suspend fun resetStaleDownloads(active: List<String>)
+
+    @Query("SELECT * FROM song WHERE downloadState IN (1, 2)")
+    suspend fun pendingOfflineDownloads(): List<SongEntity>
+
+    @Query("UPDATE song SET downloadState = 0 WHERE downloadState = 2 AND videoId NOT IN (:active)")
+    suspend fun resetStaleOfflineTransfers(active: List<String>)
+
+    @Transaction
+    suspend fun queueOfflineDownloads(songs: List<SongEntity>) {
+        insertSongs(songs)
+        // Keep batches below SQLite's parameter limit, inside the same transaction.
+        songs.chunked(500).forEach { batch ->
+            updateDownloadStates(batch.map { it.videoId }, DownloadState.STATE_PREPARING)
+        }
+    }
 
     // `tracks` on playlist and album is a JSON array of video ids; local playlists keep theirs in
     // the pair table.

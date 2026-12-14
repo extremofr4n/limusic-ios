@@ -151,6 +151,21 @@ durable if the process exits before storage recovery; existing Room queued work 
 recovered separately. No stream resolution or transfer creation bypasses the gate.
 In-flight resolution rechecks readiness and ownership immediately before enqueue.
 
+After restoration opens the gate, admission commits all eligible batch members in
+one Room transaction as PREPARING before resolving the first URL. This commit is
+the durable acknowledgement. Later members are still recoverable if the process
+dies during the first resolution. Reconciliation preserves PREPARING rows and
+requeues interrupted DOWNLOADING rows after inventory identifies transfers that are
+no longer in the native session. Restored tasks and verified files still suppress
+duplicate resolution. Removing a song invalidates its generation.
+
+The app delegate installs its completion handler synchronously under a small lock,
+independent of file validation. The serial URLSession delegate queue pairs handlers
+with drains. A drain after fresh task events can wait for registration; a duplicate
+drain alone creates no credit for the next wake. Matched callbacks run on main.
+The deterministic tests cover these orderings; device tests must verify real wake
+and callback delivery.
+
 Executed on Linux: 15 offline tests passed, zero failures/errors/skips; eight Gradle
 tasks (six executed). Five new deterministic fixtures cover event-independent fresh
 metadata scheduling, visible failure state/retry, reconciliation failure, overlapping

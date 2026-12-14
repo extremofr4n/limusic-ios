@@ -16,9 +16,51 @@ class OfflineRequestState {
         if (!restored || id in pending || id in active || completed) return null
         return (++sequence).also { pending[id] = it }
     }
+    /** The caller serializes admission with removal and reconciliation. */
+    suspend fun admitBatch(
+        ids: List<String>,
+        active: Set<String>,
+        completed: Set<String>,
+        persist: suspend (List<String>) -> Unit,
+    ): Map<String, Long> {
+        val claims = linkedMapOf<String, Long>()
+        for (id in ids) begin(id, active, id in completed)?.let { claims[id] = it }
+        try {
+            if (claims.isNotEmpty()) persist(claims.keys.toList())
+            return claims
+        } catch (failure: Exception) {
+            claims.forEach { (id, generation) -> finish(id, generation) }
+            throw failure
+        }
+    }
     fun owns(id: String, generation: Long): Boolean = pending[id] == generation
     fun cancel(id: String) { pending.remove(id) }
     fun finish(id: String, generation: Long) { if (owns(id, generation)) pending.remove(id) }
+}
+
+/** Pairs UIApplication handlers with serial URLSession delivery for one session. */
+class OfflineBackgroundEvents {
+    private val callbacks = mutableListOf<() -> Unit>()
+    private var taskEvents = false
+    private var drainWaitingForRegistration = false
+
+    fun noteTaskEvent() { taskEvents = true }
+
+    fun register(callback: () -> Unit): List<() -> Unit> {
+        if (drainWaitingForRegistration) {
+            drainWaitingForRegistration = false
+            return listOf(callback)
+        }
+        callbacks += callback
+        return emptyList()
+    }
+
+    fun drain(): List<() -> Unit> {
+        // A duplicate drain without fresh delegate work must not complete the next handler.
+        if (callbacks.isEmpty() && taskEvents) drainWaitingForRegistration = true
+        taskEvents = false
+        return callbacks.toList().also { callbacks.clear() }
+    }
 }
 
 data class OfflineMetadataResult(val lyrics: Boolean, val artwork: Boolean)

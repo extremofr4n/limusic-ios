@@ -38,3 +38,9 @@ scheduling are deterministic Linux checks. Native failure propagation, UI visibi
 while the feature is enabled, and actual user Resume still require Apple/device
 integration. Flags stay disabled. The six-feature merge/conflict plan is in
 INTEGRATION-PLAN.md; it proposes no merge or CI dispatch.
+
+Account migration follow-up: the filtered host run now executed 19 tests with zero
+failures, errors or skips. The four added fixtures cover admission of the entire
+batch before resolution, releasing claims after a persistence failure, and both
+background drain/registration orderings without a duplicate drain fulfilling the
+next cycle. These fixtures do not execute Room on relaunch or the iOS delegate.

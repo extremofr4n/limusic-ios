@@ -54,18 +54,11 @@ internal class IosDownloadHandler(
         }
     }
     private suspend fun recover(explicitResume: Boolean, resumeTransfers: Boolean) {
-        var leftovers = emptyList<SongEntity>()
         val ready = restoration.recover(
             inventory = {
                 check(withTimeoutOrNull(30_000) { restoreInventory(); true } == true) { "Offline restoration timed out" }
             },
-            reconcile = {
-                leftovers = songs.getAllSongs(Int.MAX_VALUE).first().filter {
-                    it.downloadState == DownloadState.STATE_PREPARING ||
-                        it.downloadState == DownloadState.STATE_DOWNLOADING
-                }
-                reconcile()
-            },
+            reconcile = { reconcile(recoverInterrupted = true) },
             scheduleMetadata = {
                 if (explicitResume) {
                     metadataAttempted.removeAll(metadataFailed)
@@ -77,22 +70,32 @@ internal class IosDownloadHandler(
         )
         if (!ready) return
         try {
-            reconcile() // Catch completions gated during the initial inventory.
-            if (resumeTransfers) IosBackgroundDownloads.setPaused(false)
-            val pending = deferredRequests.values.toList()
-            deferredRequests.clear()
-            downloadTracks((leftovers + pending).distinctBy { it.videoId })
+            val claims = stateLock.withLock {
+                if (restoration.state.value != OfflineRestorePhase.READY) return
+                if (resumeTransfers) IosBackgroundDownloads.setPaused(false)
+                val pending = songs.pendingOfflineDownloads() + deferredRequests.values
+                admit(pending.filter { isSafeOfflineId(it.videoId) }).also { deferredRequests.clear() }
+            }
+            resolve(claims, mutableListOf())
         } catch (cancelled: CancellationException) {
             restoration.invalidate()
             throw cancelled
         } catch (_: Exception) { restoration.invalidate() }
     }
-    private suspend fun reconcile() = stateLock.withLock {
+    private suspend fun reconcile(recoverInterrupted: Boolean = false) = stateLock.withLock {
         val completed = IosOfflineStore.completed()
         val missing = songs.downloadedVideoIds().first() - completed.toSet()
         songs.updateDownloadStates(missing.toList(), DownloadState.STATE_NOT_DOWNLOADED)
         val active = IosBackgroundDownloads.activeIds()
-        songs.reconcileDownloads((active + requests.pendingIds()).distinct(), completed)
+        if (recoverInterrupted) {
+            val retained = active.toSet() + completed
+            val interrupted = songs.pendingOfflineDownloads().filter {
+                it.downloadState == DownloadState.STATE_DOWNLOADING &&
+                    isSafeOfflineId(it.videoId) && it.videoId !in retained
+            }
+            songs.queueOfflineDownloads(interrupted)
+        }
+        songs.reconcileDownloads(active, completed, preserveQueued = true)
         songs.updateDownloadStates(active, DownloadState.STATE_DOWNLOADING)
         for (id in completed) if (metadataAttempted.add(id)) {
             metadataJobs[id] = scope.launch {
@@ -115,54 +118,88 @@ internal class IosDownloadHandler(
         }
     }
     override suspend fun downloadTracks(songs: List<SongEntity>): List<String> = withContext(scope.coroutineContext) {
-        if (!restoration.awaitReady()) {
-            songs.filter { isSafeOfflineId(it.videoId) }.forEach { deferredRequests[it.videoId] = it }
-            return@withContext emptyList() // Infrastructure failure is not a YouTube refusal.
+        val (valid, invalid) = songs.distinctBy { it.videoId }.partition { isSafeOfflineId(it.videoId) }
+        restoration.awaitReady()
+        val claims = stateLock.withLock {
+            if (restoration.state.value != OfflineRestorePhase.READY) {
+                valid.forEach { deferredRequests[it.videoId] = it }
+                return@withContext invalid.map { it.videoId }
+            }
+            admit(valid)
         }
-        // Failed restoration leaves the barrier closed; Resume retries in-memory requests too.
-        val refused = mutableListOf<String>()
-        this@IosDownloadHandler.songs.insertSongs(songs)
-        for (song in songs.distinctBy { it.videoId }) {
-            val id = song.videoId
-            if (!isSafeOfflineId(id)) { refused += id; continue }
-            val generation = requests.begin(id, IosBackgroundDownloads.activeIds(),
-                IosOfflineStore.pathFor(id) != null) ?: continue
-            this@IosDownloadHandler.songs.updateDownloadState(id, DownloadState.STATE_PREPARING)
-            try {
-                // The shared resolver honors downloadQuality and uses AAC renditions on iOS.
-                val url = streams.getStream(settings, id, isDownloading = true, isVideo = false)
-                    .filterNotNull().lastOrNull()
-                val format = streams.getNewFormat(id).first()
+        val refused = invalid.mapTo(mutableListOf()) { it.videoId }
+        resolve(claims, refused)
+        refused
+    }
+
+    private suspend fun admit(batch: List<SongEntity>): Map<String, Long> {
+        val byId = batch.associateBy { it.videoId }
+        val active = IosBackgroundDownloads.activeIds().toSet()
+        val completed = byId.keys.filterTo(mutableSetOf()) { IosOfflineStore.pathFor(it) != null }
+        return requests.admitBatch(byId.keys.toList(), active, completed) { ids ->
+            songs.queueOfflineDownloads(ids.map(byId::getValue))
+        }
+    }
+
+    private suspend fun resolve(claims: Map<String, Long>, refused: MutableList<String>) {
+        try {
+            for ((id, generation) in claims) {
+                if (!restoration.awaitReady()) break
                 if (!requests.owns(id, generation)) continue
-                require(url?.startsWith("https://") == true && format?.mimeType?.contains("mp4") == true)
-                val bytes = requireNotNull(format?.contentLength).also { require(it > 0) }
-                val wifiOnly = settings.downloadWifiOnly.first() == "TRUE"
-                if (!restoration.awaitReady() || !requests.owns(id, generation)) continue
-                IosBackgroundDownloads.enqueue(id, requireNotNull(url).substringBefore("&range="), bytes, wifiOnly)
-                this@IosDownloadHandler.songs.updateDownloadState(id, DownloadState.STATE_DOWNLOADING)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                if (requests.owns(id, generation)) {
-                    refused += id
-                    IosBackgroundDownloads.recordFailure()
-                    this@IosDownloadHandler.songs.updateDownloadState(id, DownloadState.STATE_NOT_DOWNLOADED)
+                resolveTrack(id, generation, refused)
+            }
+        } finally {
+            // Unstarted claims remain durably queued if resolution is interrupted.
+            withContext(NonCancellable) {
+                stateLock.withLock {
+                    claims.forEach { (id, generation) -> requests.finish(id, generation) }
                 }
-            } finally { requests.finish(id, generation) }
+            }
         }
         reconcile()
-        refused
+    }
+
+    private suspend fun resolveTrack(id: String, generation: Long, refused: MutableList<String>) {
+        try {
+            // The shared resolver honors downloadQuality and uses AAC renditions on iOS.
+            val url = streams.getStream(settings, id, isDownloading = true, isVideo = false)
+                .filterNotNull().lastOrNull()
+            val format = streams.getNewFormat(id).first()
+            require(url?.startsWith("https://") == true && format?.mimeType?.contains("mp4") == true)
+            val bytes = requireNotNull(format?.contentLength).also { require(it > 0) }
+            val wifiOnly = settings.downloadWifiOnly.first() == "TRUE"
+            if (!restoration.awaitReady()) return
+            stateLock.withLock {
+                if (restoration.state.value != OfflineRestorePhase.READY || !requests.owns(id, generation)) return
+                IosBackgroundDownloads.enqueue(id, requireNotNull(url).substringBefore("&range="), bytes, wifiOnly)
+                songs.updateDownloadState(id, DownloadState.STATE_DOWNLOADING)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            stateLock.withLock {
+                if (restoration.state.value == OfflineRestorePhase.READY && requests.owns(id, generation) &&
+                    id !in IosBackgroundDownloads.activeIds() && IosOfflineStore.pathFor(id) == null
+                ) {
+                    refused += id
+                    IosBackgroundDownloads.recordFailure()
+                    songs.updateDownloadState(id, DownloadState.STATE_NOT_DOWNLOADED)
+                }
+            }
+        }
     }
     override fun removeDownload(videoId: String) {
         scope.launch {
             if (!isSafeOfflineId(videoId)) return@launch
-            deferredRequests.remove(videoId)
-            requests.cancel(videoId)
-            metadataJobs.remove(videoId)?.cancel()
-            metadataAttempted.remove(videoId)
-            metadataFailed.remove(videoId)
-            IosBackgroundDownloads.remove(videoId)
-            songs.updateDownloadState(videoId, DownloadState.STATE_NOT_DOWNLOADED)
+            stateLock.withLock {
+                deferredRequests.remove(videoId)
+                requests.cancel(videoId)
+                metadataJobs.remove(videoId)?.cancel()
+                metadataAttempted.remove(videoId)
+                metadataFailed.remove(videoId)
+                IosBackgroundDownloads.remove(videoId)
+                songs.updateDownloadState(videoId, DownloadState.STATE_NOT_DOWNLOADED)
+            }
         }
     }
     override suspend fun releaseDownloads(videoIds: List<String>) {
@@ -171,15 +208,17 @@ internal class IosDownloadHandler(
     }
     override fun removeAllDownloads() {
         scope.launch {
-            val ids = (requests.pendingIds() + IosBackgroundDownloads.activeIds() + IosOfflineStore.allIds()).toSet()
-            deferredRequests.clear()
-            requests.pendingIds().forEach(requests::cancel)
-            metadataJobs.values.forEach { it.cancel() }
-            metadataJobs.clear()
-            metadataAttempted.clear()
-            metadataFailed.clear()
-            ids.forEach(IosBackgroundDownloads::remove)
-            songs.forgetAllDownloads()
+            stateLock.withLock {
+                val ids = (requests.pendingIds() + IosBackgroundDownloads.activeIds() + IosOfflineStore.allIds()).toSet()
+                deferredRequests.clear()
+                requests.pendingIds().forEach(requests::cancel)
+                metadataJobs.values.forEach { it.cancel() }
+                metadataJobs.clear()
+                metadataAttempted.clear()
+                metadataFailed.clear()
+                ids.forEach(IosBackgroundDownloads::remove)
+                songs.forgetAllDownloads()
+            }
         }
     }
     override fun setPaused(paused: Boolean) {

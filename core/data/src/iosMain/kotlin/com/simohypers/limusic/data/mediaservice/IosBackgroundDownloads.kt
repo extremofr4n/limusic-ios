@@ -3,6 +3,7 @@
 package com.simohypers.limusic.data.mediaservice
 
 import com.simohypers.limusic.common.canCommitOfflineAudio
+import com.simohypers.limusic.common.OfflineBackgroundEvents
 import com.simohypers.limusic.domain.data.model.download.DownloadQueue
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,7 +39,17 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
         })
     private var restoring = false
     private val readyCallbacks = mutableListOf<(Boolean) -> Unit>()
-    private val completions = mutableListOf<() -> Unit>()
+    private val completionLock = NSLock()
+    private val completions = OfflineBackgroundEvents()
+    private inline fun <T> completionState(block: () -> T): T {
+        completionLock.lock()
+        try { return block() } finally { completionLock.unlock() }
+    }
+    private fun finishEvents(callbacks: List<() -> Unit>) {
+        if (callbacks.isNotEmpty()) {
+            NSOperationQueue.mainQueue.addOperationWithBlock { callbacks.forEach { it() } }
+        }
+    }
     private val active = MutableStateFlow<List<String>>(emptyList())
     val queue = MutableStateFlow(DownloadQueue())
     @Volatile var onChange: (() -> Unit)? = null
@@ -94,15 +105,13 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
     }
     fun recordFailure() = state { failed++; publish() }
     fun receiveEvents(sessionId: String, callback: () -> Unit) {
-        // UIApplication calls on main. Do not block it behind validation/store locks.
-        worker.launch {
-            if (sessionId != identifier) {
-                NSOperationQueue.mainQueue.addOperationWithBlock { callback() }
-            } else {
-                state { completions += callback }
-                restore()
-            }
+        if (sessionId != identifier) {
+            finishEvents(listOf(callback))
+            return
         }
+        // Install the handler synchronously without taking the validation/store lock.
+        finishEvents(completionState { completions.register(callback) })
+        worker.launch { restore() }
     }
     fun enqueue(id: String, url: String, expected: Long, wifiOnly: Boolean) = state {
         if (tasks.containsKey(id) || IosOfflineStore.pathFor(id) != null) return@state
@@ -186,6 +195,7 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
         publish()
     }
     override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) = nativeEvent {
+        completionState { completions.noteTaskEvent() }
         if (didCompleteWithError == null) return@nativeEvent
         val id = task.taskDescription ?: return@nativeEvent
         if (tasks[id] != task) return@nativeEvent
@@ -196,8 +206,7 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
         publish()
     }
     override fun URLSessionDidFinishEventsForBackgroundURLSession(session: NSURLSession) {
-        val callbacks = state { completions.toList().also { completions.clear() } }
         // The serial delegate queue has drained validation/receipt work before this event.
-        NSOperationQueue.mainQueue.addOperationWithBlock { callbacks.forEach { it() } }
+        finishEvents(completionState { completions.drain() })
     }
 }

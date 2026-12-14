@@ -100,6 +100,12 @@ internal class LocalDataSource(
 
     suspend fun resetStaleDownloads(active: List<String>) = databaseDao.resetStaleDownloads(active)
 
+    suspend fun queueOfflineDownloads(songs: List<SongEntity>) = databaseDao.queueOfflineDownloads(songs)
+
+    suspend fun pendingOfflineDownloads() = databaseDao.pendingOfflineDownloads()
+
+    suspend fun resetStaleOfflineTransfers(active: List<String>) = databaseDao.resetStaleOfflineTransfers(active)
+
     suspend fun forgetAllDownloads() = databaseDao.forgetAllDownloads()
 
     suspend fun keptVideoIds() = databaseDao.keptVideoIds()
