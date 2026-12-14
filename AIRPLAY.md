@@ -91,3 +91,13 @@ receiver checks have evidence.
 The baseline ARM64 IPA run 49337820837 is left running; this branch does not cancel or alter it.
 Feature-specific run URLs and local check outcomes are recorded in the PR description.
 No application behavior has been verified by this document.
+
+### Recorded preparation checks
+
+Source commit ac63c4d5d380c9d23d9b858825593f371705bfb6:
+
+- Diff whitespace check passed. The baseline branch remains at e8e0c5b69aae05dac7108ff80928c286ee2122b6; all AirPlay changes are on feature/airplay.
+- :composeApp:compileAndroidMain attempted with full Temurin 21, writable Android state and the system trust store. FAILED before the app compilation completed: existing PipePipe/BravePipe dependency downloads returned HTTP 403 from JitPack/JogAmp. This is the same known Cloud dependency blocker; no Android compatibility pass is claimed.
+- Apple foundation plus native test-source compilation dispatched: https://github.com/extremofr4n/limusic-ios/actions/runs/49339603717 (queued at recording).
+- Feature Debug IPA dispatched: https://github.com/extremofr4n/limusic-ios/actions/runs/49339612053 (queued at recording).
+- Native tests were not run; AirPlay audio/session/device behavior remains unverified. Subsequent documentation-only commits do not change the tested source/build tree.
