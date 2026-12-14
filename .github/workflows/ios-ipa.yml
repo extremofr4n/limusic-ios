@@ -18,8 +18,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-ipa-${{ github.ref }}
-  cancel-in-progress: true
+  group: ios-ipa-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   ipa:

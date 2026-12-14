@@ -29,7 +29,7 @@ actual fun loadMediaService() {
             // Bindings Android declares in its media3 module: the shared ViewModels inject them,
             // so without an iOS answer Koin throws while composing the first screen.
             single<CacheRepository> { IosCacheRepository(get()) }
-            single<DownloadHandler>(createdAtStart = true) { IosDownloadHandler(get(), get(), get()) }
+            single<DownloadHandler>(createdAtStart = true) { IosDownloadHandler(get(), get(), get(), get()) }
         },
     )
 }

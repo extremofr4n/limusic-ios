@@ -6,6 +6,8 @@ import com.simohypers.limusic.domain.data.entities.SongEntity
 import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.domain.mediaservice.handler.DownloadHandler
 import com.simohypers.limusic.domain.repository.SongRepository
+import com.simohypers.limusic.domain.repository.LyricsCanvasRepository
+import com.simohypers.limusic.domain.data.model.lyrics.LyricsSource
 import com.simohypers.limusic.domain.repository.StreamRepository
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -17,18 +19,21 @@ internal class IosDownloadHandler(
     private val songs: SongRepository,
     private val streams: StreamRepository,
     private val settings: DataStoreManager,
+    private val lyrics: LyricsCanvasRepository,
 ) : DownloadHandler {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main +
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1) +
         CoroutineExceptionHandler { _, _ ->
             com.simohypers.limusic.logger.Logger.e("Offline", "Could not reconcile local download state")
         })
     private val wanted = mutableSetOf<String>()
     private val generations = mutableMapOf<String, Long>()
     private val stateLock = Mutex()
+    private val metadataAttempted = mutableSetOf<String>()
+    private val metadataJobs = mutableMapOf<String, Job>()
     override val queue = IosBackgroundDownloads.queue.asStateFlow()
     init {
         IosBackgroundDownloads.onChange = { scope.launch { reconcile() } }
-        IosBackgroundDownloads.restore {
+        scope.launch { IosBackgroundDownloads.restore {
             scope.launch {
                 val leftovers = songs.getAllSongs(Int.MAX_VALUE).first().filter {
                     it.downloadState == DownloadState.STATE_PREPARING ||
@@ -37,7 +42,7 @@ internal class IosDownloadHandler(
                 reconcile()
                 downloadTracks(leftovers)
             }
-        }
+        } }
     }
     private suspend fun reconcile() = stateLock.withLock {
         val completed = IosOfflineStore.completed()
@@ -46,6 +51,21 @@ internal class IosDownloadHandler(
         val active = IosBackgroundDownloads.activeIds()
         songs.reconcileDownloads((active + wanted).distinct(), completed)
         songs.updateDownloadStates(active, DownloadState.STATE_DOWNLOADING)
+        for (id in completed) if (metadataAttempted.add(id)) {
+            metadataJobs[id] = scope.launch {
+                val song = songs.getSongById(id).first() ?: return@launch
+                // Existing Room lyrics cache retains timestamps/offsets and already excludes
+                // downloaded songs from unpinned-cache cleanup. Respect provider settings.
+                try {
+                    withTimeoutOrNull(20_000) {
+                        lyrics.getLyrics(id, song.title, song.artistName.orEmpty().joinToString(", "),
+                            song.albumName, song.durationSeconds, LyricsSource.order(settings.lyricsProviders.first()))
+                    }
+                    withTimeoutOrNull(20_000) { retainOfflineArtwork(id, song.thumbnails) }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { /* Optional metadata never invalidates completed audio. */ }
+            }
+        }
     }
     override suspend fun downloadTracks(songs: List<SongEntity>): List<String> = withContext(scope.coroutineContext) {
         val refused = mutableListOf<String>()
@@ -86,6 +106,8 @@ internal class IosDownloadHandler(
         scope.launch {
             if (!isSafeOfflineId(videoId)) return@launch
             wanted -= videoId
+            metadataJobs.remove(videoId)?.cancel()
+            metadataAttempted.remove(videoId)
             generations[videoId] = (generations[videoId] ?: 0L) + 1
             IosBackgroundDownloads.remove(videoId)
             songs.updateDownloadState(videoId, DownloadState.STATE_NOT_DOWNLOADED)
@@ -99,6 +121,9 @@ internal class IosDownloadHandler(
         scope.launch {
             val ids = (wanted + IosBackgroundDownloads.activeIds() + IosOfflineStore.allIds()).toSet()
             wanted.clear()
+            metadataJobs.values.forEach { it.cancel() }
+            metadataJobs.clear()
+            metadataAttempted.clear()
             ids.forEach { generations[it] = (generations[it] ?: 0L) + 1 }
             ids.forEach(IosBackgroundDownloads::remove)
             songs.forgetAllDownloads()

@@ -172,6 +172,10 @@ private fun imageLoader(context: PlatformContext): ImageLoader =
     ImageLoader
         .Builder(context)
         .components {
+            add(object : coil3.map.Mapper<String, String> {
+                override fun map(data: String, options: coil3.request.Options): String? =
+                    com.simohypers.limusic.common.OfflineArtwork.paths.value[data]
+            })
             add(KtorNetworkFetcherFactory(httpClient = { platformHttpClient() }))
         }.diskCache(
             DiskCache
@@ -183,8 +187,13 @@ private fun imageLoader(context: PlatformContext): ImageLoader =
         .build()
 
 /** UIApplicationDelegate bridge: retained completion runs after native background events drain. */
-fun handleBackgroundDownloads(identifier: String, completion: platform.Foundation.NSOperation) {
+fun handleBackgroundDownloads(identifier: String, completion: BackgroundDownloadCompletion) {
     com.simohypers.limusic.data.mediaservice.IosBackgroundDownloads.receiveEvents(identifier) {
-        completion.start()
+        completion.complete()
     }
+}
+
+/** Exported as a Swift protocol: no ambiguous Kotlin Unit-returning block or Operation scheduling. */
+interface BackgroundDownloadCompletion {
+    fun complete()
 }

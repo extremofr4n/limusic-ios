@@ -17,8 +17,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-foundation-${{ github.ref }}
-  cancel-in-progress: true
+  group: ios-foundation-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   compile-apple:
