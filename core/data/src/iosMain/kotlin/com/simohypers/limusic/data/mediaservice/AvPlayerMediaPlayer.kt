@@ -17,6 +17,8 @@ import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -521,6 +523,9 @@ internal class AvPlayerMediaPlayer(
      */
     private suspend fun resolveUri(item: GenericMediaItem): String? {
         val raw = item.uri?.takeIf { it.isNotBlank() } ?: item.mediaId
+        if (!raw.startsWith(MERGING_DATA_TYPE.VIDEO)) {
+            withContext(Dispatchers.IO) { IosOfflineStore.pathFor(item.mediaId) }?.let { return it }
+        }
         if (raw.startsWith("http://") || raw.startsWith("https://") || raw.startsWith("file://")) return raw
 
         val isVideo = raw.startsWith(MERGING_DATA_TYPE.VIDEO)

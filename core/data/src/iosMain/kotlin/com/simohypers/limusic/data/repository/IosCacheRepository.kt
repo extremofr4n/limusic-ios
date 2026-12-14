@@ -1,17 +1,17 @@
 package com.simohypers.limusic.data.repository
 
+import com.simohypers.limusic.common.Config.DOWNLOAD_CACHE
+import com.simohypers.limusic.data.mediaservice.IosOfflineStore
+import com.simohypers.limusic.domain.mediaservice.handler.DownloadHandler
 import com.simohypers.limusic.domain.repository.CacheRepository
 
-/**
- * iOS has no ExoPlayer cache to measure or clear: AVPlayer buffers on its own and keeps nothing
- * the app can enumerate, and downloads are not implemented yet. The settings screen still asks for
- * this repository, so it answers zero rather than failing the Koin graph on the first composition
- * (a missing binding aborts the app at launch).
- */
-internal class IosCacheRepository : CacheRepository {
-    override suspend fun getCacheSize(cacheName: String): Long = 0L
-
-    override fun clearCache(cacheName: String) = Unit
-
-    override suspend fun getAllCacheKeys(cacheName: String): List<String> = emptyList()
+/** Reports retained audio only; AVPlayer streaming buffers are not a persistent cache. */
+internal class IosCacheRepository(private val downloads: DownloadHandler) : CacheRepository {
+    override suspend fun getCacheSize(cacheName: String): Long =
+        if (cacheName == DOWNLOAD_CACHE) IosOfflineStore.size() else 0L
+    override fun clearCache(cacheName: String) {
+        if (cacheName == DOWNLOAD_CACHE) downloads.removeAllDownloads()
+    }
+    override suspend fun getAllCacheKeys(cacheName: String): List<String> =
+        if (cacheName == DOWNLOAD_CACHE) IosOfflineStore.completed() else emptyList()
 }

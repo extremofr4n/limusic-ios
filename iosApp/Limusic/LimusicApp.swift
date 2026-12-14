@@ -4,6 +4,7 @@ import ComposeApp
 
 @main
 struct LimusicApp: App {
+    @UIApplicationDelegateAdaptor(DownloadAppDelegate.self) private var downloadDelegate
     var body: some Scene {
         WindowGroup {
             ComposeRoot()
@@ -24,4 +25,12 @@ struct ComposeRoot: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+}
+
+final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        MainViewControllerKt.handleBackgroundDownloads(identifier: identifier, completion: completionHandler)
+    }
 }

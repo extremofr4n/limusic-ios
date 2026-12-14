@@ -181,3 +181,8 @@ private fun imageLoader(context: PlatformContext): ImageLoader =
                 .build(),
         ).crossfade(true)
         .build()
+
+/** UIApplicationDelegate bridge: retained completion runs after native background events drain. */
+fun handleBackgroundDownloads(identifier: String, completion: () -> Unit) {
+    com.simohypers.limusic.data.mediaservice.IosBackgroundDownloads.receiveEvents(identifier, completion)
+}

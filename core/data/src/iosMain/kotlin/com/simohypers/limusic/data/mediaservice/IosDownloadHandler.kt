@@ -1,32 +1,107 @@
 package com.simohypers.limusic.data.mediaservice
 
+import com.simohypers.limusic.common.isSafeOfflineId
+import com.simohypers.limusic.domain.data.entities.DownloadState
 import com.simohypers.limusic.domain.data.entities.SongEntity
-import com.simohypers.limusic.domain.data.model.download.DownloadQueue
+import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.domain.mediaservice.handler.DownloadHandler
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import com.simohypers.limusic.domain.repository.SongRepository
+import com.simohypers.limusic.domain.repository.StreamRepository
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
-/**
- * Downloads are an Android feature for now: they go through ExoPlayer's download cache and the
- * bundled ffmpeg, neither of which exists on iOS. The queue stays empty and every request is
- * reported as refused, which is how the UI already tells the user YouTube would not give it the
- * file. The binding exists so the screens that inject this handler do not take the app down.
- */
-internal class IosDownloadHandler : DownloadHandler {
-    private val _queue = MutableStateFlow(DownloadQueue())
-
-    override val queue: StateFlow<DownloadQueue> = _queue.asStateFlow()
-
-    override suspend fun downloadTracks(songs: List<SongEntity>): List<String> = songs.map { it.videoId }
-
-    override fun removeDownload(videoId: String) = Unit
-
-    override suspend fun releaseDownloads(videoIds: List<String>) = Unit
-
-    override fun removeAllDownloads() = Unit
-
-    override fun setPaused(paused: Boolean) = Unit
-
-    override fun resumeLeftovers() = Unit
+/** Adapts the native background transport to the existing song/collection UI contracts. */
+internal class IosDownloadHandler(
+    private val songs: SongRepository,
+    private val streams: StreamRepository,
+    private val settings: DataStoreManager,
+) : DownloadHandler {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main +
+        CoroutineExceptionHandler { _, _ ->
+            com.simohypers.limusic.logger.Logger.e("Offline", "Could not reconcile local download state")
+        })
+    private val wanted = mutableSetOf<String>()
+    private val generations = mutableMapOf<String, Long>()
+    private val stateLock = Mutex()
+    override val queue = IosBackgroundDownloads.queue.asStateFlow()
+    init {
+        IosBackgroundDownloads.onChange = { scope.launch { reconcile() } }
+        IosBackgroundDownloads.restore {
+            scope.launch {
+                val leftovers = songs.getAllSongs(Int.MAX_VALUE).first().filter {
+                    it.downloadState == DownloadState.STATE_PREPARING ||
+                        it.downloadState == DownloadState.STATE_DOWNLOADING
+                }
+                reconcile()
+                downloadTracks(leftovers)
+            }
+        }
+    }
+    private suspend fun reconcile() = stateLock.withLock {
+        val completed = IosOfflineStore.completed()
+        val missing = songs.downloadedVideoIds().first() - completed.toSet()
+        songs.updateDownloadStates(missing.toList(), DownloadState.STATE_NOT_DOWNLOADED)
+        val active = IosBackgroundDownloads.activeIds()
+        songs.reconcileDownloads((active + wanted).distinct(), completed)
+        songs.updateDownloadStates(active, DownloadState.STATE_DOWNLOADING)
+    }
+    override suspend fun downloadTracks(songs: List<SongEntity>): List<String> = withContext(scope.coroutineContext) {
+        val refused = mutableListOf<String>()
+        this@IosDownloadHandler.songs.insertSongs(songs)
+        for (song in songs.distinctBy { it.videoId }) {
+            val id = song.videoId
+            if (!isSafeOfflineId(id)) { refused += id; continue }
+            if (id in wanted || id in IosBackgroundDownloads.activeIds() || IosOfflineStore.pathFor(id) != null) continue
+            wanted += id
+            val generation = (generations[id] ?: 0L) + 1
+            generations[id] = generation
+            this@IosDownloadHandler.songs.updateDownloadState(id, DownloadState.STATE_PREPARING)
+            try {
+                // The shared resolver honors downloadQuality and uses AAC renditions on iOS.
+                val url = streams.getStream(settings, id, isDownloading = true, isVideo = false)
+                    .filterNotNull().lastOrNull()
+                val format = streams.getNewFormat(id).first()
+                if (id !in wanted || generations[id] != generation) continue
+                require(url?.startsWith("https://") == true && format?.mimeType?.contains("mp4") == true)
+                val bytes = requireNotNull(format?.contentLength).also { require(it > 0) }
+                IosBackgroundDownloads.enqueue(id, requireNotNull(url).substringBefore("&range="), bytes,
+                    settings.downloadWifiOnly.first() == "TRUE")
+                this@IosDownloadHandler.songs.updateDownloadState(id, DownloadState.STATE_DOWNLOADING)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                refused += id
+                IosBackgroundDownloads.recordFailure()
+                this@IosDownloadHandler.songs.updateDownloadState(id, DownloadState.STATE_NOT_DOWNLOADED)
+            } finally { if (generations[id] == generation) wanted -= id }
+        }
+        reconcile()
+        refused
+    }
+    override fun removeDownload(videoId: String) {
+        scope.launch {
+            if (!isSafeOfflineId(videoId)) return@launch
+            wanted -= videoId
+            generations[videoId] = (generations[videoId] ?: 0L) + 1
+            IosBackgroundDownloads.remove(videoId)
+            songs.updateDownloadState(videoId, DownloadState.STATE_NOT_DOWNLOADED)
+        }
+    }
+    override suspend fun releaseDownloads(videoIds: List<String>) {
+        val kept = songs.keptVideoIds()
+        videoIds.filterNot { it in kept }.forEach(::removeDownload)
+    }
+    override fun removeAllDownloads() {
+        scope.launch {
+            val ids = (wanted + IosBackgroundDownloads.activeIds() + IosOfflineStore.allIds()).toSet()
+            wanted.clear()
+            ids.forEach { generations[it] = (generations[it] ?: 0L) + 1 }
+            ids.forEach(IosBackgroundDownloads::remove)
+            songs.forgetAllDownloads()
+        }
+    }
+    override fun setPaused(paused: Boolean) { scope.launch { IosBackgroundDownloads.setPaused(paused) } }
+    override fun resumeLeftovers() { scope.launch { IosBackgroundDownloads.restore() } }
 }
