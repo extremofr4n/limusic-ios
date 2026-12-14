@@ -25,12 +25,16 @@ targets:
       - path: Limusic
       - path: SharedWidget
     dependencies:
+      - sdk: MediaToolbox.framework
+      - sdk: AudioToolbox.framework
       - target: LimusicWidget
         embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.simohypers.limusic
         PRODUCT_NAME: Limusic
+        SWIFT_OBJC_BRIDGING_HEADER: Limusic/Audio/Audio-Bridging-Header.h
+        CLANG_ENABLE_OBJC_ARC: YES
         INFOPLIST_FILE: Limusic/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

@@ -25,6 +25,7 @@ struct ComposeRoot: UIViewControllerRepresentable {
     final class Coordinator { var widgetToken: Int64? }
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIViewController(context: Context) -> UIViewController {
+        NativeAudioEffectsKt.installNativeEqualizer(renderer: NativeEqualizerHost.shared)
         context.coordinator.widgetToken = NowPlayingBridgeKt.setNowPlayingWidgetObserver(observer: WidgetSnapshotPublisher.shared)
         return MainViewControllerKt.MainViewController()
     }

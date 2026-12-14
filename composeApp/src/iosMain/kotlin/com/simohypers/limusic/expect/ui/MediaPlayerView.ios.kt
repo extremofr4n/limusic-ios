@@ -2,6 +2,7 @@
 
 package com.simohypers.limusic.expect.ui
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -96,12 +97,13 @@ actual fun MediaPlayerViewWithSubtitle(
     translatedTextStyle: TextStyle,
 ) {
     // Subtitles (the media3-ui overlay) are not ported yet; the video itself is the useful half.
-    PlayerSurface(player = IosPlayback.player, modifier = modifier, cropToBounds = false)
+    val player by IosPlayback.players.collectAsState()
+    PlayerSurface(player = player, modifier = modifier, cropToBounds = false)
 }
 
 @Composable
 actual fun rememberVideoAspectRatio(playerName: String): Float? {
-    val player = IosPlayback.player
+    val player by IosPlayback.players.collectAsState()
     var ratio by remember(player) { mutableStateOf<Float?>(null) }
     LaunchedEffect(player) {
         while (ratio == null) {
@@ -121,7 +123,7 @@ actual fun rememberVideoAspectRatio(playerName: String): Float? {
 
 @Composable
 actual fun rememberHasPicture(playerName: String): Boolean {
-    val player = IosPlayback.player
+    val player by IosPlayback.players.collectAsState()
     var hasPicture by remember(player) { mutableStateOf(true) }
     LaunchedEffect(player) {
         while (true) {
