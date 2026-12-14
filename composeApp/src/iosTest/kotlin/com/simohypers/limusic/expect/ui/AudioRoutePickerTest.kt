@@ -1,0 +1,28 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
+package com.simohypers.limusic.expect.ui
+
+import androidx.compose.ui.graphics.Color
+import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import platform.UIKit.UIColor
+
+/** Native integration checks; requires an Apple simulator/device test runner. */
+class AudioRoutePickerTest {
+    @Test
+    fun audioPickerUsesTransparentBackgroundAndThemeTint() {
+        val tint = Color(0.2f, 0.4f, 0.6f, 0.8f)
+        val picker = createAudioRoutePicker(tint)
+        assertFalse(picker.prioritizesVideoDevices)
+        assertTrue(picker.backgroundColor!!.isEqual(UIColor.clearColor))
+        assertTrue(picker.tintColor.isEqual(tint.routePickerColor()))
+    }
+
+    @Test
+    fun themeColorConversionPreservesAlpha() {
+        // Exercise the UIColor bridge independently of a route/receiver being available.
+        val color = Color(0.25f, 0.5f, 0.75f, 0.5f).routePickerColor()
+        assertTrue(color.isEqual(UIColor(red = 0.25, green = 0.5, blue = 0.75, alpha = 0.5)))
+    }
+}

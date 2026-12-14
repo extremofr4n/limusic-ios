@@ -48,6 +48,7 @@ import com.simohypers.limusic.domain.data.player.GenericCastState
 import com.simohypers.limusic.domain.mediaservice.handler.MediaPlayerHandler
 import com.simohypers.limusic.Platform
 import com.simohypers.limusic.expect.ui.DeviceVolumeController
+import com.simohypers.limusic.expect.ui.PlatformCastButton
 import com.simohypers.limusic.expect.ui.rememberCastReceivers
 import com.simohypers.limusic.getPlatform
 import com.simohypers.limusic.ui.component.SurfaceDarkColors
@@ -165,6 +166,26 @@ internal fun ImmersiveOutputSheet(
                     color = colors.content,
                     modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 6.dp),
                 )
+                // iOS routes through the system picker, not the Android output IDs or Cast
+                // receiver list. While controlling a linked computer, this phone's route
+                // cannot change the remote computer's output.
+                if (getPlatform() == Platform.iOS && !link.controlling) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.audio_output_system_default),
+                            style = typo().bodyMedium,
+                            color = colors.content,
+                            modifier = Modifier.weight(1f),
+                        )
+                        PlatformCastButton(
+                            modifier = Modifier.size(48.dp),
+                            tint = colors.content,
+                        )
+                    }
+                }
                 outputs.forEach { output ->
                     val playingHere = output.isActive && !castState.isRemote && !link.controlling
                     OutputRow(
