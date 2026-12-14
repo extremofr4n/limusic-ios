@@ -3,7 +3,7 @@ package com.simohypers.limusic.lyrics.romanization
 /**
  * Kana → Hepburn romaji.
  *
- * Deliberately in commonMain even though only the JVM targets can currently reach it: nothing here
+ * Deliberately in commonMain so Android and iOS can share it: nothing here
  * needs a library. What DOES need one is turning kanji into kana in the first place, and that is
  * the only part behind an expect/actual.
  *
@@ -82,7 +82,7 @@ internal object KanaRomanizer {
                 // classic mistake — きって would come out "kitsute".
                 val nextRomaji = peekNext(kana, index + 1)
                 if (nextRomaji != null && nextRomaji.isNotEmpty() && nextRomaji[0] !in "aiueo") {
-                    builder.append(nextRomaji[0])
+                    builder.append(if (nextRomaji.startsWith("ch")) 't' else nextRomaji[0])
                 }
                 index++
                 continue
@@ -92,6 +92,13 @@ internal object KanaRomanizer {
                 // Repeats the vowel already written. If nothing was written yet there is nothing to
                 // lengthen, and the mark is dropped rather than printed.
                 builder.lastOrNull()?.let { if (it in "aiueo") builder.append(it) }
+                index++
+                continue
+            }
+
+            if (char == 'ん') {
+                val next = peekNext(kana, index + 1)
+                builder.append(if (next?.firstOrNull()?.let { it in "aiueoy" } == true) "n'" else "n")
                 index++
                 continue
             }

@@ -15,6 +15,7 @@ package com.simohypers.limusic.lyrics.romanization
  * is" rather than "error". That is what lets iOS compile with no library at all.
  */
 internal expect object PlatformRomanizer {
+    fun supportsChinese(): Boolean
     /** Kanji and kana → romaji, or null where no analyzer is available. */
     fun japanese(line: String): String?
 
