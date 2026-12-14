@@ -11,6 +11,7 @@ import sys
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+from native_stages import stage
 
 BASELINE = "e8e0c5b69aae05dac7108ff80928c286ee2122b6"
 WIDGETS = "9f995bfb949f57ae62687b894c5ec7801842ba0c"
@@ -170,7 +171,7 @@ def main():
     parser.add_argument("--minimum-passed", type=int, default=2)
     args = parser.parse_args()
     if args.command == "source":
-        print({"baseline": BASELINE, "widgets": WIDGETS}[args.argument])
+        print(stage(args.argument)["source"])
     elif args.command == "no-active":
         check_no_active(args.argument, args.current_id)
     elif args.command == "kotlin":

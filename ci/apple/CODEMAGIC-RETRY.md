@@ -1,5 +1,10 @@
 # Codemagic retry after GitHub API rate limiting
 
+**Baseline build #3 subsequently passed** at pipeline 39ecff6, per the owner's
+independent artifact review. See [status and prepared stages](../../NATIVE-VALIDATION-STATUS.md).
+Keep the same secure token configuration; no additional build may be launched
+without owner approval. Earlier rate/SDK failures below remain historical evidence.
+
 **Latest SDK preparation update:** see [SDK-AVAILABILITY.md](SDK-AVAILABILITY.md).
 The authenticated guard passed in the owner's next attempt. That run failed on
 an incorrectly named Android package; iOS preparation now installs no Android

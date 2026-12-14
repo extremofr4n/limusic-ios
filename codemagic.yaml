@@ -1,17 +1,25 @@
 # Manual native validation. No automatic triggers, signing or publishing.
 # Create the application-scoped group below before retrying; store its token as Secure.
 workflows:
-  baseline-native:
+  baseline-native: &native-validation
     name: Limusic pinned baseline native validation
     instance_type: mac_mini_m2
     max_build_duration: 90
-    environment:
+    environment: &native-environment
       groups:
         - limusic_ci_readonly
       xcode: "26.0"
       java: 21
-      vars:
+      vars: &native-vars
         LIMUSIC_NATIVE_OUTPUT: /tmp/limusic-native-artifacts
+        LIMUSIC_NATIVE_STAGE: baseline
+        LIMUSIC_PACKAGE_IPA: "true"
+    cache:
+      cache_paths:
+        - ~/.gradle/wrapper/dists
+        - ~/.gradle/caches/modules-2/files-2.1
+        - ~/.konan/dependencies
+        - ~/.konan/kotlin-native-prebuilt-macos-aarch64-2.4.20
     scripts:
       - name: Refuse duplicate GitHub Apple attempts
         script: python3 ci/apple/validation.py no-active extremofr4n/limusic-ios
@@ -21,14 +29,14 @@ workflows:
           bash ci/apple/prepare-tools.sh
           git init native-source
           git -C native-source remote add origin https://github.com/extremofr4n/limusic-ios.git
-          git -C native-source fetch --depth=1 origin "$(python3 ci/apple/validation.py source baseline)"
+          git -C native-source fetch --depth=1 origin "$(python3 ci/apple/validation.py source "$LIMUSIC_NATIVE_STAGE")"
           git -C native-source checkout --detach FETCH_HEAD
       - name: Compile, execute tests, then package unsigned IPA
         script: |
           set -euo pipefail
           # Also ensure no external-provider build is already active before starting manually.
           python3 ci/apple/validation.py no-active extremofr4n/limusic-ios
-          bash ci/apple/validate.sh "$CM_BUILD_DIR/native-source" baseline true
+          bash ci/apple/validate.sh "$CM_BUILD_DIR/native-source" "$LIMUSIC_NATIVE_STAGE" "$LIMUSIC_PACKAGE_IPA"
     artifacts:
       - /tmp/limusic-native-artifacts/*.txt
       - /tmp/limusic-native-artifacts/*.log
@@ -36,4 +44,45 @@ workflows:
       - /tmp/limusic-native-artifacts/*.ipa
       - /tmp/limusic-native-artifacts/NativeTests.xcresult
       - /tmp/limusic-native-artifacts/kotlin-test-results/**
+      - /tmp/limusic-native-artifacts/feature-test-results/**
       - native-source/core/common/build/test-results/iosSimulatorArm64Test/**
+
+  airplay-native:
+    <<: *native-validation
+    name: Limusic AirPlay native validation (approval required)
+    environment:
+      <<: *native-environment
+      vars:
+        <<: *native-vars
+        LIMUSIC_NATIVE_STAGE: airplay
+        LIMUSIC_PACKAGE_IPA: "false"
+
+  romaji-native:
+    <<: *native-validation
+    name: Limusic Japanese romanization native validation (approval required)
+    environment:
+      <<: *native-environment
+      vars:
+        <<: *native-vars
+        LIMUSIC_NATIVE_STAGE: romaji
+        LIMUSIC_PACKAGE_IPA: "false"
+
+  offline-native:
+    <<: *native-validation
+    name: Limusic Offline downloads (flags disabled) native validation (approval required)
+    environment:
+      <<: *native-environment
+      vars:
+        <<: *native-vars
+        LIMUSIC_NATIVE_STAGE: offline
+        LIMUSIC_PACKAGE_IPA: "false"
+
+  widgets-native:
+    <<: *native-validation
+    name: Limusic Home screen widgets native validation (approval required)
+    environment:
+      <<: *native-environment
+      vars:
+        <<: *native-vars
+        LIMUSIC_NATIVE_STAGE: widgets
+        LIMUSIC_PACKAGE_IPA: "false"

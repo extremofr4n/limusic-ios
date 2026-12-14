@@ -26,6 +26,7 @@ command -v xcodegen
 } > "$output_dir/toolchain.txt" 2>&1
 export LIMUSIC_GRADLE_HEAP=4g
 cd "$source_dir"
+python3 "$pipeline_dir/native_stages.py" prepare "$stage" "$source_dir"
 xcrun simctl list devices available --json > "$output_dir/simulators.json"
 simulator="$(python3 "$pipeline_dir/validation.py" simulator "$output_dir/simulators.json")"
 # bootstatus boots an unbooted device and also accepts an already booted one.
@@ -34,15 +35,15 @@ xcrun simctl bootstatus "$simulator" -b
     '-Dorg.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC -Dfile.encoding=UTF-8' \
     :composeApp:compileKotlinIosArm64 :composeApp:compileKotlinIosSimulatorArm64 \
     :common:iosSimulatorArm64Test 2>&1 | tee "$output_dir/kotlin-native.log"
-python3 "$pipeline_dir/validation.py" kotlin core/common/build/test-results/iosSimulatorArm64Test \
+python3 "$pipeline_dir/native_stages.py" common "$stage" "$source_dir" \
     > "$output_dir/kotlin-test-summary.json"
 cp -R core/common/build/test-results/iosSimulatorArm64Test "$output_dir/kotlin-test-results"
+python3 "$pipeline_dir/native_stages.py" feature "$stage" "$source_dir" "$output_dir" "$simulator"
 mkdir -p iosApp/NativeValidationTests
 cp "$pipeline_dir/NativeIntegrationTests.swift" iosApp/NativeValidationTests/
 cp "$pipeline_dir/test-overlay.yml" iosApp/native-validation.yml
-minimum_swift_tests=2
+minimum_swift_tests="$(python3 "$pipeline_dir/native_stages.py" minimum-swift "$stage")"
 if [ "$stage" = widgets ]; then
-    minimum_swift_tests=3
     # Include the branch's real UIKit fixture in addition to the baseline hosted tests.
     printf '        - LimusicWidgetTests\n' >> iosApp/native-validation.yml
     swiftc iosApp/SharedWidget/WidgetSnapshot.swift iosApp/SharedWidget/WidgetReloadGate.swift \
@@ -58,6 +59,11 @@ xcodebuild -project iosApp/Limusic.xcodeproj -scheme Limusic -configuration Debu
 xcrun xcresulttool get test-results summary --path "$output_dir/NativeTests.xcresult" \
     > "$output_dir/swift-test-summary.json"
 python3 "$pipeline_dir/validation.py" swift "$output_dir/swift-test-summary.json" --minimum-passed "$minimum_swift_tests"
+python3 - "$output_dir/swift-test-summary.json" <<'PY_CHECK'
+import json, sys
+if json.load(open(sys.argv[1])).get("skippedTests", 0):
+    raise SystemExit("Skipped Swift tests are not accepted")
+PY_CHECK
 if [ "$package_ipa" = true ]; then
     xcodebuild -project iosApp/Limusic.xcodeproj -scheme Limusic -configuration Debug \
         -sdk iphoneos -destination 'generic/platform=iOS' \

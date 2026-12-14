@@ -1,0 +1,14 @@
+{
+  "baseline": {"source": "e8e0c5b69aae05dac7108ff80928c286ee2122b6", "swift_minimum": 2},
+  "airplay": {"source": "4c909cdce0007d4f4cc04c25af3e46b49d94088b", "swift_minimum": 2,
+    "task": ":composeApp:iosSimulatorArm64Test", "report": "composeApp/build/test-results/iosSimulatorArm64Test",
+    "suites": {"AudioRoutePickerTest": 2}},
+  "romaji": {"source": "2a470cb511735ce7a8d0e859938b7fdb36715757", "swift_minimum": 2,
+    "task": ":lyricsService:iosSimulatorArm64Test", "report": "core/service/lyricsService/build/test-results/iosSimulatorArm64Test",
+    "suites": {"JapaneseRomanizationTest": 4, "JapaneseNativeReadingTest": 3}},
+  "offline": {"source": "2c2f92702f842df566b3d685313bb68aabfd4208", "swift_minimum": 3,
+    "task": ":data:iosSimulatorArm64Test", "report": "core/data/build/test-results/iosSimulatorArm64Test",
+    "suites": {"IosOfflineStoreTest": 5, "IosRestoreInventoryTest": 2},
+    "common_overlay": {"OfflineRecoveryTest": 9, "OfflineRestorationControllerTest": 5, "OfflineTransferPolicyTest": 5}},
+  "widgets": {"source": "9f995bfb949f57ae62687b894c5ec7801842ba0c", "swift_minimum": 3}
+}

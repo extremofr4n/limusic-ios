@@ -7,7 +7,7 @@ on:
       stage:
         description: Validate baseline first; widgets only after baseline passes
         type: choice
-        options: [baseline, widgets]
+        options: [baseline, airplay, romaji, offline, widgets]
         default: baseline
       package_ipa:
         description: Build an unsigned Debug IPA only after all native tests pass
@@ -92,4 +92,5 @@ jobs:
             native-artifacts/*.ipa
             native-artifacts/NativeTests.xcresult
             native-artifacts/kotlin-test-results
+            native-artifacts/feature-test-results
             native-source/core/common/build/test-results/iosSimulatorArm64Test

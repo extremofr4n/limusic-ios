@@ -1,5 +1,12 @@
 # First native build and test artifact
 
+**Baseline now succeeded:** see [native validation status](NATIVE-VALIDATION-STATUS.md).
+The owner confirms independent review of Codemagic build #3 artifacts: source e8e0c5b,
+pipeline 39ecff6, seven Kotlin and two hosted Swift tests passed with no failures/skips,
+ARM64 iPhone build and 42.48 MB unsigned IPA. No physical-device/feature acceptance
+is implied. The prepared feature stages/caches require separate approval and native
+execution. Earlier failed/unrun observations below are historical records.
+
 **Latest SDK fix:** [SDK availability and iOS-only validation](ci/apple/SDK-AVAILABILITY.md).
 The owner reports the second Codemagic attempt passed authentication/licenses but
 could not find platforms;android-37. Google's stable catalog uses android-37.0.

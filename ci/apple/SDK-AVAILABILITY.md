@@ -1,5 +1,10 @@
 # Android SDK availability and iOS-only validation
 
+**Subsequent result:** the owner confirms Codemagic build #3 at pipeline 39ecff6
+successfully compiled/tested the baseline and produced its IPA without an Android
+SDK installation. See [the exact evidence record](../../NATIVE-VALIDATION-STATUS.md).
+The configuration-only investigations below precede that successful run.
+
 ## Confirmed cause
 
 The second Codemagic attempt (owner-reported) passed the authenticated GitHub guard
