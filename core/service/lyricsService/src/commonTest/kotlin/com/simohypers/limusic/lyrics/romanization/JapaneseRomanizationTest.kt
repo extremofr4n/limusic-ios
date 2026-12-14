@@ -4,6 +4,15 @@ import com.simohypers.limusic.domain.data.model.lyrics.RomanizationLanguage
 import kotlin.test.*
 
 class JapaneseRomanizationTest {
+    @Test fun readableWordsPreserveOriginalText() {
+        val words = JapaneseWordJoiner()
+        words.append("", "私", "watashi")
+        words.append("", "は", "ha")
+        words.append("", "東京", "toukyou")
+        words.append("", "へ", "he")
+        words.append(" ", "Love", "Love")
+        assertEquals("watashi wa toukyou e Love! 🎵", words.finish("! 🎵"))
+    }
     @Test fun smallKanaAndHepburnConsonants() {
         assertEquals("matcha", KanaRomanizer.romanize("まっちゃ"))
         assertEquals("kitte", KanaRomanizer.romanize("キッテ"))
@@ -22,7 +31,8 @@ class JapaneseRomanizationTest {
         val zh = RomanizationLanguage.CHINESE
         assertEquals(LineScript.JAPANESE, romanizationScript("東京", setOf(ja)))
         assertEquals(LineScript.HAN, romanizationScript("東京", setOf(zh)))
-        assertEquals(LineScript.HAN, romanizationScript("東京", setOf(ja, zh)))
+        assertEquals(if (PlatformRomanizer.supportsChinese()) LineScript.HAN else LineScript.JAPANESE,
+            romanizationScript("東京", setOf(ja, zh)))
         assertNull(LyricsRomanizer.romanize("hello", setOf(ja)))
         assertNull(LyricsRomanizer.romanize("東京", emptySet()))
     }

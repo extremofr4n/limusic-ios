@@ -68,3 +68,11 @@ preserved; Apple system APIs require no redistributed lexicon or new library lic
 ## Recorded local evidence
 
 At dae7514, :lyricsService:testAndroidHostTest --tests '*JapaneseRomanizationTest*' passed on Temurin 21: 3 tests, zero failures/errors/skips; 23 Gradle tasks (15 executed). This validates common logic and compilation of the Android lyrics module, not native kanji readings. The initial local configuration attempt found nullable simulator device-ID assignment; it was corrected before the passing run. Native accuracy tests remain unrun.
+
+## Spacing and language review follow-up
+
+Native token boundaries now insert word spaces where Japanese/Latin letter sequences would otherwise run together; original whitespace, punctuation and emoji gaps remain exact. Tests no longer strip spaces. Native fixtures assert whole phrases (watashi wa toukyou e iku / hon o yomu) plus lexical はし and へや, so contextual particle handling cannot be confused with rewriting letters inside words. Standalone は/へ tokens following Japanese text use wa/e; this conservative tokenizer-boundary rule is not a full part-of-speech parser and still requires native accuracy review. No timestamps or lyric model fields are changed.
+
+All-Han routing now considers actual platform support. On iOS, Chinese remains unsupported, so selecting both Japanese and Chinese uses Japanese for all-Han lines instead of silently returning no reading. Android retains Chinese priority when both are selected because its Chinese implementation exists. Japanese-off/Chinese-only settings remain unchanged.
+
+The common spacing/Hepburn/language tests passed locally after this change (4 tests, no failures or skips). Native spacing, particle pronunciation and accuracy have NOT been verified on Apple. Existing CI jobs were not cancelled or redispatched, to avoid the branch concurrency policy cancelling earlier work.

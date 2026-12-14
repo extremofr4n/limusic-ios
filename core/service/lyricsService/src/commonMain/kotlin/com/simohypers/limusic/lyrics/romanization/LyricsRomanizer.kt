@@ -57,6 +57,6 @@ object LyricsRomanizer {
 internal fun romanizationScript(line: String, enabled: Set<RomanizationLanguage>): LineScript {
     val script = detectScript(line)
     return if (script == LineScript.HAN && RomanizationLanguage.JAPANESE in enabled &&
-        RomanizationLanguage.CHINESE !in enabled
+        (RomanizationLanguage.CHINESE !in enabled || !PlatformRomanizer.supportsChinese())
     ) LineScript.JAPANESE else script
 }

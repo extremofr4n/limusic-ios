@@ -7,6 +7,7 @@ import platform.CoreFoundation.*
 
 /** Offline system Japanese lexicon; never substitute Chinese transliteration for kanji. */
 internal actual object PlatformRomanizer {
+    actual fun supportsChinese(): Boolean = false
     actual fun japanese(line: String): String? = runCatching { japaneseReading(line) }.getOrNull()
     actual fun chinese(line: String): String? = null
 }
@@ -24,7 +25,7 @@ private fun japaneseReading(line: String): String? = memScoped {
                 kCFStringTokenizerUnitWord.toULong(), locale,
             ) ?: return@memScoped null
             try {
-                val result = StringBuilder()
+                val result = JapaneseWordJoiner()
                 var end = 0
                 while (CFStringTokenizerAdvanceToNextToken(tokenizer) != 0uL) {
                     val range = CFStringTokenizerGetCurrentTokenRange(tokenizer)
@@ -32,7 +33,7 @@ private fun japaneseReading(line: String): String? = memScoped {
                     val nextEnd = range.useContents { (location + length).toInt() }
                     // CFRange and Kotlin substring both use UTF-16 offsets. Preserve gaps,
                     // punctuation, emoji and Latin text rather than rewriting the lyric sheet.
-                    result.append(KanaRomanizer.romanize(line.substring(end, start)))
+                    val gap = line.substring(end, start)
                     val surface = line.substring(start, nextEnd)
                     val reading = if (surface.any { it.isHan() || it.isKana() }) {
                         val attribute = CFStringTokenizerCopyCurrentTokenAttribute(
@@ -49,11 +50,10 @@ private fun japaneseReading(line: String): String? = memScoped {
                             } else null
                         } finally { CFRelease(attribute) }
                     } else null
-                    result.append(reading ?: KanaRomanizer.romanize(surface))
+                    result.append(gap, surface, reading ?: KanaRomanizer.romanize(surface))
                     end = nextEnd
                 }
-                result.append(KanaRomanizer.romanize(line.substring(end)))
-                result.toString().takeIf { it.isNotBlank() }
+                result.finish(line.substring(end)).takeIf { it.isNotBlank() }
             } finally { CFRelease(tokenizer) }
         } finally { CFRelease(locale) }
     } finally { CFRelease(text) }
