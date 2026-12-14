@@ -18,11 +18,12 @@ kotlin {
         withHostTest {}
     }
 
-    // iOS targets. Japanese/Chinese romanization needs a real analyzer on Android; on iOS the
-    // expect/actual contract is "return null, leave the line alone" (see PlatformRomanizer), so
-    // the actuals are no-ops and no dictionary ships.
+    // iOS Japanese readings use the offline system lexicon; Android retains Kuromoji.
+    // Chinese is still unsupported on iOS. No new bundled dictionary is required.
     iosArm64()
-    iosSimulatorArm64()
+    iosSimulatorArm64 {
+        providers.gradleProperty("iosTestDeviceId").orNull?.let { testRuns["test"].deviceId = it }
+    }
 
     // Source set declarations.
     // Declaring a target automatically creates a source set with the same name. By default, the
