@@ -55,3 +55,5 @@ DownloadAppDelegate/its completion protocol and combine these Coordinator method
 than replacing either app root. App Group identities/entitlements remain matched; XcodeGen
 and Swift generated bridge signatures have not been compiled. iOS 16 uses only app-opening
 links; no iOS 17 interactive controls were added. Entitlements require signed-device validation.
+
+The rapid-update fixture now exercises the same latest-value mailbox as the publisher, rather than a second coalescing implementation. API/type review uses explicit CGFloat sizes/quality. Foundation fixtures remain unexecuted without Swift.

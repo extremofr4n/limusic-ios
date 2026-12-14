@@ -12,21 +12,20 @@ final class WidgetSnapshotPublisher: NSObject, NowPlayingWidgetObserver {
     private var lastWrite = Date.distantPast
     private var reloadGate = WidgetReloadGate()
     private let inputLock = NSLock()
-    private var pendingInput: (String?, String?, UIImage?)?
+    private var pendingInput = WidgetLatestValue<(String?, String?, UIImage?)>()
     private var saveScheduled = false
 
     func update(title: String?, artist: String?, artwork: UIImage?) {
         // Keep only the newest pending input, rather than queueing every decoded cover.
         inputLock.lock()
-        pendingInput = (title, artist, artwork)
+        pendingInput.replace(with: (title, artist, artwork))
         let schedule = !saveScheduled
         saveScheduled = true
         inputLock.unlock()
         guard schedule else { return }
         worker.asyncAfter(deadline: .now() + 0.1) {
             self.inputLock.lock()
-            let input = self.pendingInput
-            self.pendingInput = nil
+            let input = self.pendingInput.take()
             self.saveScheduled = false
             self.inputLock.unlock()
             if let input { self.save(title: input.0, artist: input.1, artwork: input.2) }
@@ -74,14 +73,14 @@ final class WidgetSnapshotPublisher: NSObject, NowPlayingWidgetObserver {
         let height = image.size.height
         guard width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
         // A bounded number of attempts. Never embed an over-budget JPEG or upscale.
-        for edge in [216.0, 144.0, 96.0] {
+        for edge in [CGFloat(216), CGFloat(144), CGFloat(96)] {
             let scale = min(1, edge / max(width, height))
             let size = CGSize(width: max(1, width * scale), height: max(1, height * scale))
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1
             format.opaque = true
             let renderer = UIGraphicsImageRenderer(size: size, format: format)
-            for quality in [0.75, 0.5, 0.3] {
+            for quality in [CGFloat(0.75), CGFloat(0.5), CGFloat(0.3)] {
                 let bytes = renderer.jpegData(withCompressionQuality: quality) { _ in
                     image.draw(in: CGRect(origin: .zero, size: size))
                 }

@@ -34,8 +34,11 @@ struct WidgetSnapshotChecks {
         precondition(!gate.fire(at: now.addingTimeInterval(300)))
         precondition(gate.request(at: now.addingTimeInterval(301)) == 299)
         // Latest rapid-track snapshot survives serialization, including clear/no-track state.
+        var mailbox = WidgetLatestValue<WidgetSnapshot>()
         var latest: WidgetSnapshot?
-        for i in 0..<100 { latest = WidgetSnapshot(title: "Track \(i)", artist: "Artist", artwork: nil, date: now) }
+        for i in 0..<100 { mailbox.replace(with: WidgetSnapshot(title: "Track \(i)", artist: "Artist", artwork: nil, date: now)!) }
+        latest = mailbox.take()
+        precondition(mailbox.take() == nil)
         precondition(latest?.title == "Track 99")
         latest = WidgetSnapshot(title: nil, artist: nil, artwork: nil, date: now)
         precondition(latest == nil)

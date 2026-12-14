@@ -18,3 +18,10 @@ struct WidgetReloadGate {
         return true
     }
 }
+
+/// Shared latest-value mailbox. Caller supplies serialization/locking.
+struct WidgetLatestValue<Value> {
+    private var value: Value?
+    mutating func replace(with value: Value) { self.value = value }
+    mutating func take() -> Value? { defer { value = nil }; return value }
+}
