@@ -2,6 +2,8 @@
 # GPL-3.0. Shared by GitHub Actions and manual Codemagic validation.
 set -euo pipefail
 pipeline_dir="$(cd "$(dirname "$0")" && pwd)"
+# Inherited by the Xcode app's Gradle build phase as well as direct Gradle calls.
+source "$pipeline_dir/ios-gradle-env.sh"
 source_dir="$(cd "${1:?source checkout required}" && pwd)"
 stage="${2:-baseline}"
 package_ipa="${3:-false}"
@@ -12,8 +14,6 @@ test "$(git -C "$source_dir" rev-parse HEAD)" = "$expected"
 case "$package_ipa" in true|false) ;; *) exit 2 ;; esac
 test "$(uname -s)" = Darwin
 test "$(uname -m)" = arm64 # All configured Kotlin simulator targets are ARM64.
-: "${ANDROID_HOME:?Android SDK is required even for Apple configuration}"
-test -d "$ANDROID_HOME/platforms/android-37"
 command -v xcodegen
 {
     printf 'source=%s\nstage=%s\npipeline=%s\n' "$expected" "$stage" "$(git -C "$pipeline_dir" rev-parse HEAD)"
@@ -22,10 +22,10 @@ command -v xcodegen
     xcodebuild -showsdks
     java -version
     xcodegen --version
+    printf 'Android SDK downloads disabled for this iOS-only run; no Android packages requested.\n'
 } > "$output_dir/toolchain.txt" 2>&1
 export LIMUSIC_GRADLE_HEAP=4g
 cd "$source_dir"
-printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
 xcrun simctl list devices available --json > "$output_dir/simulators.json"
 simulator="$(python3 "$pipeline_dir/validation.py" simulator "$output_dir/simulators.json")"
 # bootstatus boots an unbooted device and also accepts an already booted one.

@@ -1,11 +1,13 @@
 # First native build and test artifact
 
-**Latest retry instructions:** [Codemagic rate-limit recovery](ci/apple/CODEMAGIC-RETRY.md).
-The owner reports Codemagic allocated M2 hardware and checked out the repository,
-then build 6b20677d6ec480f3788ed555 hit anonymous GitHub API rate limiting. The
-previous GitHub attempt 49402516233 is now independently verified cancelled.
-The guard now supports an optional secure token, normally one request per check,
-and explicit fail-closed rate diagnostics; no automatic retries or new build launches.
+**Latest SDK fix:** [SDK availability and iOS-only validation](ci/apple/SDK-AVAILABILITY.md).
+The owner reports the second Codemagic attempt passed authentication/licenses but
+could not find platforms;android-37. Google's stable catalog uses android-37.0.
+The iOS task graph does not request Android tasks; preparation no longer installs
+Android packages and CI disables automatic SDK downloads. Production Android SDK
+settings and pinned application source remain unchanged. No CI build was launched.
+
+**Token setup:** [Codemagic rate-limit recovery](ci/apple/CODEMAGIC-RETRY.md).
 Earlier queue/activation observations below are historical snapshots.
 
 ## Verified infrastructure evidence — 14 December 2026
@@ -88,7 +90,8 @@ One run executes sequentially on one Apple Silicon machine:
    repository; only its own run is excluded. It fails closed if the API is unavailable.
 2. Checkout the CI scripts and a **second immutable application checkout**:
    baseline `e8e0c5b69aae05dac7108ff80928c286ee2122b6` by default. Verify the SHA.
-3. Prepare Temurin JDK 21, SDK 37 and XcodeGen. Select the documented Xcode 26.0.1
+3. Prepare JDK 21 and XcodeGen, without installing Android SDK packages.
+   CI disables Android SDK auto-download; production compileSdk stays 37. Select the documented Xcode 26.0.1
    image path on macos-15; Codemagic's 26.0 image selects 26.0.1 too. Print the actual
    toolchain versions. Native compatibility remains to be demonstrated by the run.
 4. Compile composeApp and dependencies for device ARM64 and simulator ARM64;

@@ -1,5 +1,10 @@
 # Codemagic retry after GitHub API rate limiting
 
+**Latest SDK preparation update:** see [SDK-AVAILABILITY.md](SDK-AVAILABILITY.md).
+The authenticated guard passed in the owner's next attempt. That run failed on
+an incorrectly named Android package; iOS preparation now installs no Android
+packages and disables automatic SDK downloads. Keep the token setup below.
+
 The owner reports build `6b20677d6ec480f3788ed555` acquired a Mac mini M2 and
 checked out the repository, then failed in the duplicate-build guard with HTTP 403
 rate limit exceeded. This is not a Kotlin/Swift compiler result. No Codemagic
@@ -72,8 +77,8 @@ The following changes were made by source inspection, not tested on a Mac:
 
 | Area | Fix / remaining requirement |
 | --- | --- |
-| SDK paths | Shared `prepare-tools.sh` uses ANDROID_HOME, then ANDROID_SDK_ROOT, then Codemagic's documented `/usr/local/share/android-sdk`; discovers sdkmanager and persists SDK paths through CM_ENV/GITHUB_ENV for later steps. No manual SDK variable should be needed on the documented image. If a custom image is used, set ANDROID_HOME to its real SDK root. |
-| SDK packages/licenses | Check SDK 37/build-tools 37.0.0, install only if missing. Noninteractive license acceptance uses finite input with a 120-second limit, avoiding `yes`/pipefail SIGPIPE failures and interactive waits. Network access to Google's SDK repositories remains necessary. |
+| SDK paths | Superseded: iOS preparation no longer requires SDK Manager/ANDROID_HOME or rewrites SDK environment files. No Android package is requested. |
+| SDK packages/licenses | Superseded: no Android package/license installation for iOS-only validation. Stable Android SDK package ID is android-37.0 if a separate Android build needs it. See SDK-AVAILABILITY.md for metadata and configuration-only evidence. |
 | Java and Xcode | Check JDK 21, ARM64 macOS and Xcode/swiftc early; use preinstalled XcodeGen or install it without Homebrew auto-update. Actual Kotlin 2.4.20/SDK/Xcode compatibility still requires the native run. |
 | Source download | Fetch only the immutable baseline commit into the second checkout instead of cloning all branch history. Validation still checks its SHA; no source merges or capability changes. |
 | Test/linking | Hosted tests use the real app and test overlay; no extra static Kotlin runtime is linked. Framework/header visibility, generated project and hosted app launch remain uncompiled. Failure is preserved, not skipped. |
