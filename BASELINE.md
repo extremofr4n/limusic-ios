@@ -22,7 +22,7 @@ At source commit b26998903302cf7b0132d089a53ae6b9f4ec230c:
 - Local Gradle help/configuration PASSED on Debian OpenJDK 21.0.13: BUILD SUCCESSFUL, one task executed. This is a configuration check, not an application test. Set ANDROID_USER_HOME=/workspace/.android to avoid the Cloud home directory's read-only generated Android configuration path; keep this environment override out of tracked application code.
 - Existing foundation workflow dispatched: https://github.com/extremofr4n/limusic-ios/actions/runs/49335210570
 - Existing Debug IPA workflow dispatched: https://github.com/extremofr4n/limusic-ios/actions/runs/49335219346
-- Both runs initially queued with no runner assigned. Final build/artifact outcomes remain pending. After more than ten minutes both jobs still had no runner assigned and no steps; the artifact API reported zero artifacts. No iOS compilation failure can be diagnosed until a runner executes the workflow. No IPA has been produced or validated by this work yet.
+- Both original runs FAILED after approximately 15 minutes without acquiring a hosted runner. Their check annotations say: “The job was not acquired by Runner of type hosted even after multiple attempts.” The ARM64 foundation job additionally reports: “Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.” There were no checkout/compile steps and no artifact. This is a confirmed hosted-runner acquisition failure on both Intel and ARM64, not an application compilation failure. No IPA has been produced or validated by this work yet.
 - :common:testAndroidHostTest PASSED: 10 tests, 0 failures, 0 errors, 0 skipped; 8 executed Gradle tasks. This is representative shared/Android coverage, not all app behavior.
 - Cloud originally had the Debian Java 21 runtime but no javac. Broader Compose host tests exposed this missing compiler. Installed Temurin 21.0.13.1+2 from the official Adoptium GitHub release, validating its published SHA-256 before extraction; javac reports 21.0.13.1. No TLS/checksum checks were disabled.
 - Temurin's bundled trust store did not contain the Cloud proxy CA. Local retry uses JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts, the system's configured Java trust store. This is a Cloud-only environment setting, not a workflow/application change.
@@ -36,7 +36,7 @@ Independent Claude Code review is pending. Reverting the toolchain correction re
 
 ## ARM64 runner investigation (2026-12-14)
 
-The owner reports the Intel job is waiting for a hosted runner to come online, with no billing/policy/approval error. The original foundation and Intel IPA jobs remain queued and were not cancelled for this experiment.
+The owner reports the Intel job is waiting for a hosted runner to come online, with no billing/policy/approval error. The original foundation and Intel IPA jobs were left intact for this experiment; both subsequently failed hosted-runner acquisition after approximately 15 minutes, without running any build steps.
 
 Official sources checked:
 
@@ -48,6 +48,18 @@ Intel is not an architectural requirement for this Debug build. Its documented r
 
 Trial commit 89cef80e11e190b08510a9a8a0c057b6f575073c on ci/ios-baseline-arm64 changes only CI/project generation configuration: Debug uses macos-15, Release retains macos-15-intel and its 10 GB prelink; Debug's Xcode Gradle phase uses 4 GB instead of 6 GB, leaving space for LLVM on the smaller runner; native compiler caches include runner.arch to prevent cross-host restore. Local/default builds keep their previous 6 GB heap unless overridden. Added toolchain diagnostics report architecture, RAM, Java and Xcode/SDK versions in the job log.
 
-Trial run: https://github.com/extremofr4n/limusic-ios/actions/runs/49337820837 (Debug, pending). This is an experiment, not yet a demonstrated working runner migration. Do not claim a working IPA until it completes and the artifact is inspected.
+Trial run: https://github.com/extremofr4n/limusic-ios/actions/runs/49337820837 (Debug, still queued at the last check, with no runner or steps; left running). This is an experiment, not yet a demonstrated working runner migration. Do not claim a working IPA until it completes and the artifact is inspected.
 
 The :common suite was rerun with the checksum-verified full Temurin JDK: BUILD SUCCESSFUL, eight tasks executed; current XML results again show 10 tests, no failures/errors/skips.
+
+## Current conclusion and next actions
+
+JDK selection and representative Android/shared tests are verified. Apple compiler compatibility and a working baseline IPA remain UNVERIFIED because hosted runners have not executed the jobs. The ARM64 trial is source/support-document compatible but not build-proven. No physical iPhone test, simulator launch, Release build or full Android app regression pass is claimed.
+
+When GitHub runner capacity recovers, inspect the existing ARM64 trial before retrying; do not cancel it unnecessarily. If it has failed acquisition too, rerun the existing workflows on the current PR head, record that SHA and investigate actual compiler diagnostics. The original source SHA b269989 and trial SHA 89cef80 are explicitly distinct from the PR head. Build files at the trial commit match the current PR; later commits change documentation only.
+
+After a successful build: download Limusic-unsigned-ipa-Debug, verify the archive, inspect Payload/Limusic.app/Info.plist and the arm64 Mach-O executable/framework/resources, and record artifact/run IDs plus SHA-256. A signed device installation and smoke test remain necessary for playback behavior. This work has not reached that artifact stage.
+
+For broader Cloud Android tests, apply the previously saved JitPack/JogAmp domain requirements in environment settings and retry the affected operation. Do not disable TLS, replace artifact checksums or remove extractors. The Cloud JDK's path is /workspace/.toolchains/jdk-21.0.13.1+2; use JAVA_HOME pointing there, ANDROID_HOME=/workspace/android-sdk, ANDROID_USER_HOME=/workspace/.android and the system Java trust store override described above. Keep these machine-specific paths out of portable Gradle project files.
+
+PR #2 remains open for owner/Claude Code review; no PR was merged and no six-feature implementation was started.
