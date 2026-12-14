@@ -12,13 +12,18 @@ name: iOS foundation
 
 on:
   workflow_dispatch:
+    inputs:
+      baseline_probe:
+        description: Compile one baseline device target to separate allocation from compiler failures
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-foundation-${{ github.ref }}
-  cancel-in-progress: true
+  group: ios-foundation-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   compile-apple:
@@ -39,7 +44,21 @@ jobs:
       - name: Point Gradle at the runner's Android SDK
         run: echo "sdk.dir=$ANDROID_HOME" >> local.properties
 
+      - name: Report allocated machine and toolchain
+        run: |
+          uname -m
+          xcodebuild -version
+          java -version
+
+      - name: Minimal baseline device compile
+        if: inputs.baseline_probe
+        run: |
+          ./gradlew --no-daemon --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseParallelGC" \
+            :composeApp:compileKotlinIosArm64
+
       - name: Compile the shared foundation for iOS
+        if: ${{ !inputs.baseline_probe }}
         run: |
           ./gradlew --no-daemon \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
@@ -65,6 +84,7 @@ jobs:
             :data:compileKotlinIosSimulatorArm64
 
       - name: Compile composeApp for iOS
+        if: ${{ !inputs.baseline_probe }}
         run: |
           ./gradlew --no-daemon \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
@@ -79,7 +99,7 @@ jobs:
             echo "### iOS foundation"
             echo ""
             if [ "${{ job.status }}" = "success" ]; then
-              echo "The shared modules compile for iosArm64 and iosSimulatorArm64."
+              echo "Selected baseline probe/full compile completed; inspect executed steps for coverage."
             else
               echo "Compilation failed — see the step log for the first unresolved actual or JVM-only API."
             fi

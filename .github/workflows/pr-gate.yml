@@ -21,8 +21,8 @@ permissions:
 jobs:
   gate:
     if: >-
-      !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-      && github.event.pull_request.user.type != 'Bot'
+      ${{ !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+      && github.event.pull_request.user.type != 'Bot' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/github-script@v7
