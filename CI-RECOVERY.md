@@ -11,7 +11,7 @@ No application or feature changes are included in ci/recover-baseline.
 - Japanese 49341917074 has the same acquisition/capacity annotations. Neither is
   evidence of an Apple compiler failure or executed test.
 - PR gate 49344856511 has startup_failure, zero jobs and zero check runs. No usable
-  failure annotation or compiler log is exposed. Root cause remains undiagnosed.
+  failure annotation or compiler log is exposed. The API did not expose a cause; the owner later supplied the policy annotation below.
 - Repository Actions permissions, default token permissions and runner inventory
   endpoints all return 403 Resource not accessible by integration. Repository API
   reports admin/push permission, but that does not grant these connector API scopes.
@@ -30,8 +30,8 @@ No application or feature changes are included in ci/recover-baseline.
 ## Proposed changes and probe
 
 Only this separate draft proposal changes CI. The baseline branch is unchanged.
-Explicit expression delimiters clarify the gate condition; this is hardening, not
-an asserted fix for the unknown startup failure. Base-branch pull_request_target
+Explicit expression delimiters clarify the gate condition; lint had already passed.
+The later event-policy fix is described below, independently of YAML validity. Base-branch pull_request_target
 logic will not change until the proposal is reviewed and adopted.
 
 Each compile/IPA attempt has a run-ID-specific concurrency group and
@@ -47,3 +47,31 @@ Only executed machine/Gradle steps establish allocation/build evidence. It is no
 a substitute for the full suites and IPA after infrastructure recovers.
 
 All PRs must remain draft and unmerged. Native feature validation remains blocked.
+
+## Owner-provided root cause and settings
+
+The owner supplied the exact startup_failure annotation: “GitHub restricts
+pull_request_target on public repositories by default. To allow the event trigger,
+configure an Actions policy.” Settings: allow all actions/reusable workflows; no
+full-SHA requirement; default token reads contents/packages; Actions PR creation/
+approval disabled. None of these repository settings were changed.
+
+The proposal now replaces pull_request_target with pull_request, using only
+pull-requests and issues READ permissions; contents and other permissions are none. The same issue-label, 400-line and two-other-
+open-PR checks and owner/member/collaborator/bot exemptions remain. Metadata edits,
+synchronize and reopen retrigger validation. Violations fail the check; there are no
+write/comment/close/approve operations and no checkout/execution of PR code. A separate
+privileged workflow is unnecessary. The old policy-blocked base workflow remains in
+force until this proposal is reviewed/adopted; no successful live PR-gate execution is
+claimed. Local lint passing was never evidence that event policy permitted execution.
+
+Exactly ONE baseline probe was dispatched after listing active runs and finding none:
+https://github.com/extremofr4n/limusic-ios/actions/runs/49362600203 (768c1ce).
+It has not executed a build step at the last inspection. No duplicate probe, rerun,
+feature macOS build or manual cancellation was launched.
+
+Executed local gate checks after the policy change: actionlint passes all five workflows;
+node scripts/test-pr-gate.mjs passes seven fixtures exercising the actual inline script
+(accepted/priority/missing/untriaged issue, size threshold, open-PR limit) with no write
+APIs available in the mock. The initial fixture lacked the mocked PR author field and
+was corrected; no production validation was disabled.

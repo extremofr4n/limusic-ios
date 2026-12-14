@@ -1,21 +1,16 @@
 name: PR gate
 
-# Closes outside PRs that skip the rules in CONTRIBUTING.md, so review time goes to PRs that were
-# agreed first. Runs once, when a PR is opened: a maintainer reopening a closed PR is the override.
-#
-# WHY pull_request_target: a fork's PR gets a read-only token under pull_request, and closing needs
-# write. This job never checks out or runs the PR's code, it only reads the PR and its linked issues
-# through the API, which is what makes pull_request_target safe here. Keep it that way.
-#
-# Note: pull_request_target runs the workflow file from the PR's base branch, so a PR opened against
-# master is gated by master's copy of this file.
+# Validate PR metadata with a read-only token. Never check out or execute PR code.
+# GitHub policy blocks pull_request_target on this public fork; no privileged
+# closer/commenter is needed. Violations fail this check instead of closing a PR.
 
 on:
-  pull_request_target:
-    types: [opened]
+  pull_request:
+    types: [opened, reopened, edited, synchronize, ready_for_review]
 
 permissions:
-  pull-requests: write
+  contents: none
+  pull-requests: read
   issues: read
 
 jobs:
@@ -65,9 +60,8 @@ jobs:
             if (!reason) return;
 
             const msg = [
-              `Thanks for the PR. It was closed automatically because ${reason}`,
-              "Limusic gets more PRs than I can review, so a change needs an issue I've agreed to first: one labelled `accepted`, or a bug I've given a priority (`p0`, `p1` or `p2`). Link it in the description, for example `Closes #123`, and open a new PR. The full rules are in [CONTRIBUTING.md](https://github.com/SimoHypers/limusic-android/blob/dev/CONTRIBUTING.md).",
-              "Thanks for understanding.",
-            ].join('\n\n');
-            await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body: msg });
-            await github.rest.pulls.update({ owner, repo, pull_number: pr.number, state: 'closed' });
+              `PR gate failed because ${reason}`,
+              "Link an accepted issue, or a bug triaged p0/p1/p2; changes above 400 lines require accepted.",
+              "Keep at most two open PRs in total as specified by the existing contributor policy.",
+            ].join("\n\n");
+            core.setFailed(msg);
