@@ -29,7 +29,7 @@ static void TapProcess(MTAudioProcessingTapRef tap,CMItemCount frames,MTAudioPro
     OSStatus status=MTAudioProcessingTapGetSourceAudio(tap,frames,buffers,outFlags,NULL,produced);
     LiTapContext *c=MTAudioProcessingTapGetStorage(tap);
     if(status || LiEQStatus(c->dsp)<0) { if(status) { *produced=0; LiEQSetUnsupported(c->dsp); } return; }
-    if(flags & kMTAudioProcessingTapFlag_StartOfStream) LiEQReset(c->dsp);
+    if((flags | *outFlags) & kMTAudioProcessingTapFlag_StartOfStream) LiEQReset(c->dsp);
     LiEQBeginBuffer(c->dsp);
     BOOL isFloat=(c->format.mFormatFlags & kAudioFormatFlagIsFloat)!=0;
     unsigned totalChannels=0;
@@ -138,7 +138,7 @@ static char association;
             parameters.audioTapProcessor=tap; CFRelease(tap);
             AVMutableAudioMix *mix=[AVMutableAudioMix audioMix]; mix.inputParameters=@[parameters]; current.audioMix=mix;
             __weak LiAudioEqualizer *weak=processor;
-            processor.watchdog=[NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer){
+            processor.watchdog=[NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer){
                 LiAudioEqualizer *p=weak; AVPlayerItem *held=p.item;
                 if(!p || !held) { [timer invalidate]; return; }
                 double position=CMTimeGetSeconds(held.currentTime); uint64_t frames=LiEQFrames(p->_dsp);
@@ -151,6 +151,7 @@ static char association;
                     if(p.callback) p.callback(@"Equalizer is not processing this format or output route. Playback paused; disable EQ to use the original playback path.");
                 }
             }];
+            [[NSRunLoop mainRunLoop] addTimer:processor.watchdog forMode:NSRunLoopCommonModes];
             processor.loading=NO;
             processor.callback(nil);
         });

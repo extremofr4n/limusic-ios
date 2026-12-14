@@ -1,19 +1,16 @@
-# Manual native validation. No automatic triggers, signing or publishing.
-# Create the application-scoped group below before retrying; store its token as Secure.
+# Manual integrated candidate only. No signing, publishing or automatic builds.
 workflows:
-  baseline-native: &native-validation
-    name: Limusic pinned baseline native validation
+  integrated-native:
+    name: LiMusic six-feature integration (approval required)
     instance_type: mac_mini_m2
     max_build_duration: 90
-    environment: &native-environment
+    environment:
       groups:
         - limusic_ci_readonly
       xcode: "26.0"
       java: 21
-      vars: &native-vars
-        LIMUSIC_NATIVE_OUTPUT: /tmp/limusic-native-artifacts
-        LIMUSIC_NATIVE_STAGE: baseline
-        LIMUSIC_PACKAGE_IPA: "true"
+      vars:
+        LIMUSIC_NATIVE_OUTPUT: /tmp/limusic-integrated-artifacts
     cache:
       cache_paths:
         - ~/.gradle/wrapper/dists
@@ -21,100 +18,25 @@ workflows:
         - ~/.konan/dependencies
         - ~/.konan/kotlin-native-prebuilt-macos-aarch64-2.4.20
     scripts:
-      - name: Refuse duplicate GitHub Apple attempts
+      - name: Refuse duplicate Apple builds
         script: python3 ci/apple/validation.py no-active extremofr4n/limusic-ios
-      - name: Prepare tools and pinned source
-        script: |
-          set -euo pipefail
-          bash ci/apple/prepare-tools.sh
-          git init native-source
-          git -C native-source remote add origin https://github.com/extremofr4n/limusic-ios.git
-          git -C native-source fetch --depth=1 origin "$(python3 ci/apple/validation.py source "$LIMUSIC_NATIVE_STAGE")"
-          git -C native-source checkout --detach FETCH_HEAD
-      - name: Compile, execute tests, then package unsigned IPA
-        script: |
-          set -euo pipefail
-          # Also ensure no external-provider build is already active before starting manually.
-          python3 ci/apple/validation.py no-active extremofr4n/limusic-ios
-          bash ci/apple/validate.sh "$CM_BUILD_DIR/native-source" "$LIMUSIC_NATIVE_STAGE" "$LIMUSIC_PACKAGE_IPA"
-    artifacts:
-      - /tmp/limusic-native-artifacts/*.txt
-      - /tmp/limusic-native-artifacts/*.log
-      - /tmp/limusic-native-artifacts/*.json
-      - /tmp/limusic-native-artifacts/*.ipa
-      - /tmp/limusic-native-artifacts/NativeTests.xcresult
-      - /tmp/limusic-native-artifacts/kotlin-test-results/**
-      - /tmp/limusic-native-artifacts/feature-test-results/**
-      - native-source/core/common/build/test-results/iosSimulatorArm64Test/**
-
-  airplay-native:
-    <<: *native-validation
-    name: Limusic AirPlay native validation (approval required)
-    environment:
-      <<: *native-environment
-      vars:
-        <<: *native-vars
-        LIMUSIC_NATIVE_STAGE: airplay
-        LIMUSIC_PACKAGE_IPA: "false"
-
-  romaji-native:
-    <<: *native-validation
-    name: Limusic Japanese romanization native validation (approval required)
-    environment:
-      <<: *native-environment
-      vars:
-        <<: *native-vars
-        LIMUSIC_NATIVE_STAGE: romaji
-        LIMUSIC_PACKAGE_IPA: "false"
-
-  offline-native:
-    <<: *native-validation
-    name: Limusic Offline downloads (flags disabled) native validation (approval required)
-    environment:
-      <<: *native-environment
-      vars:
-        <<: *native-vars
-        LIMUSIC_NATIVE_STAGE: offline
-        LIMUSIC_PACKAGE_IPA: "false"
-
-  widgets-native:
-    <<: *native-validation
-    name: Limusic Home screen widgets native validation (approval required)
-    environment:
-      <<: *native-environment
-      vars:
-        <<: *native-vars
-        LIMUSIC_NATIVE_STAGE: widgets
-        LIMUSIC_PACKAGE_IPA: "false"
-
-  airplay-romaji-native:
-    <<: *native-validation
-    name: Limusic serial AirPlay + romaji validation (approval required)
-    environment:
-      <<: *native-environment
-      vars:
-        <<: *native-vars
-        LIMUSIC_PACKAGE_IPA: "false"
-    scripts:
-      - name: Refuse duplicate GitHub Apple attempts
-        script: python3 ci/apple/validation.py no-active extremofr4n/limusic-ios
-      - name: Prepare native tools once
+      - name: Prepare native tools
         script: bash ci/apple/prepare-tools.sh
-      - name: Validate separate pinned features with individual results
-        script: python3 ci/apple/run_batch.py "$CM_BUILD_DIR"
+      - name: Test all integrated features then package one IPA
+        script: bash ci/apple/validate_integrated.sh "$CM_BUILD_DIR"
     artifacts:
-      - /tmp/limusic-native-artifacts/batch-status.json
-      - /tmp/limusic-native-artifacts/airplay/*.txt
-      - /tmp/limusic-native-artifacts/airplay/*.log
-      - /tmp/limusic-native-artifacts/airplay/*.json
-      - /tmp/limusic-native-artifacts/airplay/NativeTests.xcresult
-      - /tmp/limusic-native-artifacts/airplay/kotlin-test-results/**
-      - /tmp/limusic-native-artifacts/airplay/feature-test-results/**
-      - /tmp/limusic-native-artifacts/romaji/*.txt
-      - /tmp/limusic-native-artifacts/romaji/*.log
-      - /tmp/limusic-native-artifacts/romaji/*.json
-      - /tmp/limusic-native-artifacts/romaji/NativeTests.xcresult
-      - /tmp/limusic-native-artifacts/romaji/kotlin-test-results/**
-      - /tmp/limusic-native-artifacts/romaji/feature-test-results/**
-      - native-airplay/core/common/build/test-results/iosSimulatorArm64Test/**
-      - native-romaji/core/common/build/test-results/iosSimulatorArm64Test/**
+      - /tmp/limusic-integrated-artifacts/*.txt
+      - /tmp/limusic-integrated-artifacts/*.json
+      - /tmp/limusic-integrated-artifacts/*.log
+      - /tmp/limusic-integrated-artifacts/*.ipa
+      - /tmp/limusic-integrated-artifacts/NativeTests.xcresult
+      - /tmp/limusic-integrated-artifacts/common/**
+      - /tmp/limusic-integrated-artifacts/airplay/**
+      - /tmp/limusic-integrated-artifacts/romaji/**
+      - /tmp/limusic-integrated-artifacts/offline/**
+      - /tmp/limusic-integrated-artifacts/swift-features/**
+      - core/common/build/test-results/iosSimulatorArm64Test/**
+      - core/domain/build/test-results/iosSimulatorArm64Test/**
+      - core/service/lyricsService/build/test-results/iosSimulatorArm64Test/**
+      - core/data/build/test-results/iosSimulatorArm64Test/**
+      - composeApp/build/test-results/iosSimulatorArm64Test/**

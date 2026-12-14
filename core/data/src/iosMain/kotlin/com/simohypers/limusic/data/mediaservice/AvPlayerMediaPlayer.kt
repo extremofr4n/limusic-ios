@@ -37,6 +37,8 @@ import kotlinx.coroutines.flow.lastOrNull
 import kotlinx.coroutines.launch
 import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioSessionCategoryPlayback
+import platform.AVFAudio.AVAudioSessionRouteChangeNotification
+import platform.AVFAudio.AVAudioSessionInterruptionNotification
 import platform.AVFAudio.setActive
 import platform.AVFoundation.AVPlayer
 import platform.AVFoundation.AVPlayerItem
@@ -91,6 +93,9 @@ private const val PRE_RESOLVE_AHEAD = 2
 internal class AvPlayerMediaPlayer(
     private val streamRepository: StreamRepository,
     private val dataStoreManager: DataStoreManager,
+    private val fadeEnabledChanges: kotlinx.coroutines.flow.Flow<String> = dataStoreManager.crossfadeEnabled,
+    private val fadeDurationChanges: kotlinx.coroutines.flow.Flow<Int> = dataStoreManager.crossfadeDuration,
+    private val skipAlbumChanges: kotlinx.coroutines.flow.Flow<String> = dataStoreManager.crossfadeSkipAlbum,
 ) : MediaPlayerInterface {
     private var player = AVPlayer().apply {
         automaticallyWaitsToMinimizeStalling = true
@@ -103,6 +108,7 @@ internal class AvPlayerMediaPlayer(
     private var fadeJob: Job? = null
     private var edgeJob: Job? = null
     private var preparationVersion = 0L
+    private var failedPreloadId: String? = null
     private var fadeFraction = 0.0
     private var fadeEnabled = false
     private var fadeDuration = 5000
@@ -130,6 +136,7 @@ internal class AvPlayerMediaPlayer(
     private var playerItem: AVPlayerItem? = null
     private var endObserver: NSObjectProtocol? = null
     private var timeObserver: Any? = null
+    private val sessionObservers = mutableListOf<NSObjectProtocol>()
 
     private var currentState = PlayerConstants.STATE_IDLE
     private var lastIsPlaying = false
@@ -155,15 +162,19 @@ internal class AvPlayerMediaPlayer(
                 tick()
             }
         IosPlayback.player = player
-        scope.launch { dataStoreManager.crossfadeEnabled.collect {
+        listOf(AVAudioSessionRouteChangeNotification, AVAudioSessionInterruptionNotification).forEach { name ->
+            sessionObservers += NSNotificationCenter.defaultCenter.addObserverForName(name,
+                AVAudioSession.sharedInstance(), NSOperationQueue.mainQueue) { cancelIncoming() }
+        }
+        scope.launch { fadeEnabledChanges.collect {
             fadeEnabled = it == DataStoreManager.TRUE
             cancelIncoming()
             if (fadeEnabled) prepareIncoming()
         } }
-        scope.launch { dataStoreManager.crossfadeDuration.collect {
+        scope.launch { fadeDurationChanges.collect {
             fadeDuration = it; cancelIncoming(); prepareIncoming()
         } }
-        scope.launch { dataStoreManager.crossfadeSkipAlbum.collect {
+        scope.launch { skipAlbumChanges.collect {
             skipAlbum = it == DataStoreManager.TRUE; cancelIncoming(); prepareIncoming()
         } }
     }
@@ -240,7 +251,8 @@ internal class AvPlayerMediaPlayer(
 
     override fun seekToNext() {
         if (hasNextMediaItem()) {
-            load(index + 1, 0L, _playWhenReady, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+            val target = if (index + 1 in items.indices) index + 1 else 0
+            load(target, 0L, _playWhenReady, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO)
         }
     }
 
@@ -254,7 +266,8 @@ internal class AvPlayerMediaPlayer(
 
     override fun seekToPreviousMediaItem() {
         if (hasPreviousMediaItem()) {
-            load(index - 1, 0L, _playWhenReady, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+            val target = if (index > 0) index - 1 else items.lastIndex
+            load(target, 0L, _playWhenReady, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO)
         }
     }
 
@@ -488,6 +501,8 @@ internal class AvPlayerMediaPlayer(
 
     override fun release() {
         cancelIncoming()
+        sessionObservers.forEach { NSNotificationCenter.defaultCenter.removeObserver(it) }
+        sessionObservers.clear()
         detachItemObserver()
         resolveJob?.cancel()
         preResolveJob?.cancel()
@@ -588,6 +603,7 @@ internal class AvPlayerMediaPlayer(
      */
     private fun preResolveNext(from: Int) {
         preResolveJob?.cancel()
+        if (fadeEnabled) return // The overlap preloader owns the next resolve in this mode.
         val upcoming = (from + 1..from + PRE_RESOLVE_AHEAD).mapNotNull { items.getOrNull(it) }
         if (upcoming.isEmpty()) return
         preResolveJob =
@@ -747,6 +763,7 @@ internal class AvPlayerMediaPlayer(
         if (item.status == AVPlayerItemStatusFailed) {
             if (!reportedFailure) {
                 reportedFailure = true
+                cancelIncoming()
                 setState(PlayerConstants.STATE_IDLE)
                 notifyIsPlaying(false)
                 notifyLoading(false)
@@ -794,8 +811,8 @@ internal class AvPlayerMediaPlayer(
         return if (end.isFinite() && end >= 0.0) (end * 1000).roundToLong() else currentPosition
     }
 
-    private fun setState(state: Int) {
-        if (state == currentState) return
+    private fun setState(state: Int, force: Boolean = false) {
+        if (state == currentState && !force) return
         currentState = state
         listeners.toList().forEach { it.onPlaybackStateChanged(state) }
         if (state == PlayerConstants.STATE_ENDED) notifyIsPlaying(false)
@@ -835,6 +852,14 @@ internal class AvPlayerMediaPlayer(
         incoming?.player?.volume = if (fadeJob != null) gains.second else 0f
     }
 
+    internal val overlapping: Boolean get() = fadeJob != null
+    internal val standbyItem: AVPlayerItem? get() = incoming?.item
+    internal val activeItem: AVPlayerItem? get() = playerItem
+    internal val standbyPosition: Long get() = incoming?.player?.currentTime()?.let {
+        val seconds = CMTimeGetSeconds(it)
+        if (seconds.isFinite()) (seconds * 1000).roundToLong() else 0L
+    } ?: 0L
+
     override fun setEqualizer(bandsDb: List<Float>, preampDb: Float) {
         eqBands = bandsDb.take(10).map { if (it.isFinite()) it else 0f }
         eqPreamp = if (preampDb.isFinite()) preampDb else 0f
@@ -849,7 +874,10 @@ internal class AvPlayerMediaPlayer(
             configureEqualizer(deck.item) { error ->
                 if (incoming === deck) {
                     deck.effectsReady = error == null
-                    if (error != null) { cancelIncoming(); effectFailure(error) }
+                    if (error != null) {
+                        cancelIncoming(); failedPreloadId = deck.id
+                        Logger.w("AudioEffects", "Next item cannot apply EQ; normal transition will surface the error")
+                    }
                 }
             }
         }
@@ -864,7 +892,8 @@ internal class AvPlayerMediaPlayer(
     }
 
     private fun effectFailure(message: String) {
-        player.pause(); incoming?.player?.pause(); _playWhenReady = false
+        cancelIncoming()
+        player.pause(); _playWhenReady = false
         Logger.e("AudioEffects", message)
         listeners.toList().forEach { it.onPlayerError(PlayerError(
             errorCode = -10001, errorCodeName = message, message = message)) }
@@ -881,16 +910,23 @@ internal class AvPlayerMediaPlayer(
 
     private fun prepareIncoming() {
         if (!fadeEnabled || crossfadeSuppressed || stopped || incomingJob != null || incoming != null || playerItem == null) return
+        val active = playerItem ?: return
+        if (active.status != AVPlayerItemStatusReadyToPlay) return
+        val activeSeconds = CMTimeGetSeconds(active.duration)
+        if (!activeSeconds.isFinite() || activeSeconds <= 0) return
         val target = nextIndex(); val next = items.getOrNull(target) ?: return
+        if (next.mediaId == failedPreloadId) return
         val current = currentMediaItem ?: return
         val sameAlbum = current.mediaId in albumTrackIds && next.mediaId in albumTrackIds
         if (!isAudio(current) || !isAudio(next) || (skipAlbum && sameAlbum)) return
+        preResolveJob?.cancel()
         val version = ++preparationVersion
         incomingJob = scope.launch {
             var acquired: String? = null
             try {
                 val url = withContext(Dispatchers.IO) { IosOfflineStore.acquire(next.mediaId).also { acquired = it } }
-                    ?: resolveUri(next, allowOffline = false) ?: return@launch
+                    ?: resolveUri(next, allowOffline = false)
+                if (url == null) { failedPreloadId = next.mediaId; return@launch }
                 currentCoroutineContext().ensureActive()
                 if (version != preparationVersion || target != nextIndex() || items.getOrNull(target)?.mediaId != next.mediaId) return@launch
                 val nsUrl = if (url.startsWith("http") || url.startsWith("file://")) NSURL.URLWithString(url)
@@ -910,18 +946,24 @@ internal class AvPlayerMediaPlayer(
                     while (isActive && incoming === deck && fadeJob == null) {
                         maybeStartFade()
                         val speed = _playbackParameters.speed.coerceIn(0.25f, 4f)
-                        val near = _playWhenReady && (lastDuration - currentPosition) / speed <= fadeDuration + 1000
+                        val near = _playWhenReady && lastDuration > 0 && (lastDuration - currentPosition) / speed <= fadeDuration + 1000
                         delay(if (near) 50 else 500)
                     }
                 }
                 configureEqualizer(item) { error ->
                     if (incoming === deck) {
                         deck.effectsReady = error == null
-                        if (error != null) { cancelIncoming(); effectFailure(error) }
+                        if (error != null) {
+                            cancelIncoming(); failedPreloadId = deck.id
+                            Logger.w("AudioEffects", "Next item cannot apply EQ; normal transition will surface the error")
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { Logger.w("AudioEffects", "Next track could not be prepared for overlap; normal queue resolution remains available") }
+            catch (_: Exception) {
+                failedPreloadId = next.mediaId
+                Logger.w("AudioEffects", "Next track could not be prepared for overlap; normal queue resolution remains available")
+            }
             finally {
                 withContext(NonCancellable + Dispatchers.IO) { acquired?.let(IosOfflineStore::release) }
                 if (version == preparationVersion) incomingJob = null
@@ -930,6 +972,8 @@ internal class AvPlayerMediaPlayer(
     }
 
     private fun cancelIncoming() {
+        val wasFading = fadeJob != null
+        failedPreloadId = null
         preparationVersion++
         incomingJob?.cancel(); incomingJob = null
         edgeJob?.cancel(); edgeJob = null
@@ -940,6 +984,7 @@ internal class AvPlayerMediaPlayer(
         old?.player?.replaceCurrentItemWithPlayerItem(null)
         old?.lease?.let { leaseCleanup.launch { IosOfflineStore.release(it) } }
         applyVolume()
+        if (wasFading) listeners.toList().forEach { it.onCrossfadeStateChanged(false) }
     }
 
     private fun maybeStartFade() {
@@ -964,7 +1009,7 @@ internal class AvPlayerMediaPlayer(
                 mark = TimeSource.Monotonic.markNow()
                 if (deck.item.status == AVPlayerItemStatusFailed) {
                     Logger.w("AudioEffects", "Incoming item failed; restoring outgoing gain")
-                    cancelIncoming(); return@launch
+                    cancelIncoming(); failedPreloadId = deck.id; return@launch
                 }
                 if (!_playWhenReady) continue
                 if (deck.player.timeControlStatus != AVPlayerTimeControlStatusPlaying) {
@@ -972,7 +1017,7 @@ internal class AvPlayerMediaPlayer(
                     // permits AVPlayer's initial scheduling; later stalls restore the outgoing deck.
                     if (!startup || elapsed > 250) {
                         Logger.w("AudioEffects", "Incoming overlap stalled; restoring outgoing gain")
-                        cancelIncoming(); return@launch
+                        cancelIncoming(); failedPreloadId = deck.id; return@launch
                     }
                     elapsed += delta
                     continue
@@ -984,6 +1029,7 @@ internal class AvPlayerMediaPlayer(
                 if (fadeFraction >= 1.0) { promote(deck); return@launch }
             }
         }
+        if (incoming === deck && fadeJob != null) listeners.toList().forEach { it.onCrossfadeStateChanged(true) }
     }
 
     private fun promote(deck: Deck) {
@@ -997,12 +1043,17 @@ internal class AvPlayerMediaPlayer(
         incoming = null; fadeFraction = 0.0
         player = deck.player; playerItem = deck.item; offlineLease = deck.lease
         index = deck.target; pendingPositionMs = 0; reportedFailure = false
+        val durationSeconds = CMTimeGetSeconds(deck.item.duration)
+        lastDuration = if (durationSeconds.isFinite() && durationSeconds > 0) (durationSeconds * 1000).roundToLong() else 0
+        lastBufferedPosition = bufferedEndMs(deck.item)
         IosPlayback.player = player
         attachItemObserver(deck.item)
         timeObserver = player.addPeriodicTimeObserverForInterval(CMTimeMakeWithSeconds(0.5, 600), null) { tick() }
         applyVolume(); applyRate()
         listeners.toList().forEach { it.onMediaItemTransition(currentMediaItem, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO) }
         notifyTimeline()
+        setState(PlayerConstants.STATE_READY, force = true)
+        listeners.toList().forEach { it.onCrossfadeStateChanged(false) }
         tick(); preResolveNext(index); prepareIncoming()
     }
 

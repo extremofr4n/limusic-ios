@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import XCTest
+import AVFoundation
+@testable import Limusic
+
+final class NativeAudioTests: XCTestCase {
+    @MainActor func testRealStartupAndAllAudioCapabilitiesAreEnabled() {
+        XCTAssertTrue(NativeAudioDiagnostics.bootSucceeded)
+        for feature in ["downloads", "storageStats", "crossfade", "equalizer"] {
+            XCTAssertTrue(NativeAudioDiagnostics.capabilities.contains("\(feature)=true"))
+        }
+    }
+    func testLinkedNativeProcessorRendersSixDbAtOneKhz() throws {
+        let input = (0..<48000).map { Float(0.1 * sin(2 * .pi * 1000 * Double($0) / 48000)) }
+        var bands = Array(repeating: 0.0, count: 10); bands[5] = 6
+        let output = try XCTUnwrap(NativeAudioDiagnostics.render(input, rate: 48000, bands: bands, preamp: 0))
+        let rms = sqrt(output.suffix(24000).reduce(0.0) { $0 + Double($1 * $1) } / 24000)
+        let db = 20 * log10(rms / (0.1 / sqrt(2)))
+        XCTAssertEqual(db, 6, accuracy: 0.15)
+    }
+    private func audioFixture() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 192000))
+        buffer.frameLength = 192000
+        let samples = try XCTUnwrap(buffer.floatChannelData)[0]
+        for i in 0..<192000 { samples[i] = Float(0.05 * sin(2 * .pi * 1000 * Double(i) / 48000)) }
+        do { let file = try AVAudioFile(forWriting: url, settings: format.settings); try file.write(from: buffer) }
+        return url
+    }
+    @MainActor func testAVPlayerActuallyDeliversLocalPcmThroughTheTap() async throws {
+        let url = try audioFixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let item = AVPlayerItem(url: url)
+        let player = AVPlayer(playerItem: item)
+        defer { player.pause(); NativeAudioDiagnostics.detach(item) }
+        let attached = expectation(description: "native audio tap attached")
+        var failure: String?
+        NativeAudioDiagnostics.configure(item, bands: "0,0,0,0,0,6,0,0,0,0", preamp: -6) { error in
+            if let error { failure = error }
+            else { attached.fulfill() }
+        }
+        await fulfillment(of: [attached], timeout: 10)
+        XCTAssertNil(failure)
+        player.play()
+        let deadline = Date().addingTimeInterval(10)
+        while NativeAudioDiagnostics.processedFrames(item) < 1024 && Date() < deadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertNil(failure)
+        XCTAssertGreaterThanOrEqual(NativeAudioDiagnostics.processedFrames(item), 1024,
+            "A configured audioMix is not sufficient: real PCM callbacks are required")
+    }
+    @MainActor func testRealBackendOverlapsEqPausesBothDecksAndPromotesOnce() async throws {
+        let url = try audioFixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let probe = NativePlayerProbeHandle()
+        defer { probe.close() }
+        probe.enableReferenceEqualizer()
+        probe.start(url)
+        var deadline = Date().addingTimeInterval(15)
+        while !(probe.overlapping && probe.incomingFrames >= 1024) && Date() < deadline && probe.error == nil {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertNil(probe.error)
+        XCTAssertTrue(probe.overlapping)
+        XCTAssertGreaterThanOrEqual(probe.activeFrames, 1024)
+        XCTAssertGreaterThanOrEqual(probe.incomingFrames, 1024)
+        probe.pause()
+        let outgoing = probe.position, incoming = probe.nextPosition
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertLessThanOrEqual(abs(probe.position - outgoing), 100)
+        XCTAssertLessThanOrEqual(abs(probe.nextPosition - incoming), 100)
+        probe.play()
+        deadline = Date().addingTimeInterval(10)
+        while probe.index != 1 && Date() < deadline && probe.error == nil {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertNil(probe.error)
+        XCTAssertEqual(probe.index, 1)
+        XCTAssertEqual(probe.transitions, 2)
+        XCTAssertGreaterThan(probe.position, 200, "A zero-position reload is not a crossfade handoff")
+    }
+
+    @MainActor func testSeekingDuringOverlapCancelsIncomingWithoutPromotion() async throws {
+        let url = try audioFixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let probe = NativePlayerProbeHandle()
+        defer { probe.close() }
+        probe.start(url)
+        let deadline = Date().addingTimeInterval(15)
+        while !probe.overlapping && Date() < deadline && probe.error == nil {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertNil(probe.error); XCTAssertTrue(probe.overlapping)
+        probe.seek(500)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertNil(probe.error)
+        XCTAssertFalse(probe.overlapping)
+        XCTAssertEqual(probe.index, 0)
+        XCTAssertEqual(probe.transitions, 1)
+        XCTAssertGreaterThanOrEqual(probe.position, 400)
+        XCTAssertLessThan(probe.position, 1200)
+    }
+
+}

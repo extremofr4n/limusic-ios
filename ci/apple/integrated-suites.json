@@ -1,0 +1,6 @@
+{
+  "common": {"report": "core/common/build/test-results/iosSimulatorArm64Test", "suites": {"AudioFilesTest":5,"ConnectivityTest":1,"StreamQualityTest":1,"OfflineRecoveryTest":9,"OfflineRestorationControllerTest":5,"OfflineTransferPolicyTest":5,"LinearAudioFadeTest":3}},
+  "airplay": {"report": "composeApp/build/test-results/iosSimulatorArm64Test", "suites": {"AudioRoutePickerTest":2}},
+  "romaji": {"report": "core/service/lyricsService/build/test-results/iosSimulatorArm64Test", "suites": {"JapaneseRomanizationTest":4,"JapaneseNativeReadingTest":3}},
+  "offline": {"report": "core/data/build/test-results/iosSimulatorArm64Test", "suites": {"IosOfflineStoreTest":5,"IosRestoreInventoryTest":2,"IosOfflinePersistenceTest":1}}
+}

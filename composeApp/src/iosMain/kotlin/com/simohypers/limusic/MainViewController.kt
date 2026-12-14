@@ -205,3 +205,6 @@ fun handleBackgroundDownloads(identifier: String, completion: BackgroundDownload
 interface BackgroundDownloadCompletion {
     fun complete()
 }
+
+/** A hosted test must distinguish the real app from the boot-error fallback controller. */
+fun nativeStartupSucceeded(): Boolean = booted && bootFailure == null
