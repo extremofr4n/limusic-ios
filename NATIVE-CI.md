@@ -43,6 +43,30 @@ from this Cloud environment (proxy CONNECT 403). No global outage conclusion is
 inferred. Official provider documentation was instead read from their public GitHub
 repositories; account eligibility and live provider capacity have not been checked.
 
+## One serial pipeline attempt after the probe ended
+
+Only after 49398773857 completed and the live guard found no active Apple attempt,
+this session dispatched **one** replacement attempt:
+[run 49402516233](https://github.com/extremofr4n/limusic-ios/actions/runs/49402516233)
+on `ci/native-validation`, pipeline commit
+`63f6af272b88df488c97dd2c02089c2099fdac3b`, stage=baseline, package_ipa=true.
+The application source remains the immutable baseline SHA below.
+
+At the last recorded check:
+- Ubuntu preflight job `152055891890` **succeeded**, 21:55:08–21:55:14 UTC, with
+  assigned runner ID `1000000063`. Checkout, duplicate-attempt guard and source
+  selection steps actually executed and passed. This rules out blanket disabled
+  Actions/hosted-runner access for this repository; it does not prove macOS-specific
+  eligibility or third-party action availability.
+- Native job `152055978535` requested `macos-15`, was **queued** with no assigned
+  runner and an empty steps list. No native build/test result exists yet.
+- No parallel Apple attempt, provider signup or cancellation was initiated. Inspect
+  this run before any later dispatch, including on an alternative provider.
+
+This documentation checkpoint is newer than the running pipeline commit; it changes
+no executable CI code. Resolve the current run's API state rather than treating
+this timestamped queue observation as its final outcome.
+
 ## Smallest validation route
 
 This **separate proposal branch**, based on CI recovery PR #6, extends the existing
