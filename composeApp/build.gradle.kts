@@ -47,8 +47,10 @@ kotlin {
 
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
         if (target.name == "iosSimulatorArm64") {
-            (target as org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTargetWithSimulatorTests)
-                .testRuns["test"].deviceId = providers.gradleProperty("iosTestDeviceId").orNull
+            providers.gradleProperty("iosTestDeviceId").orNull?.let { device ->
+                (target as org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTargetWithSimulatorTests)
+                    .testRuns["test"].deviceId = device
+            }
         }
         target.binaries.framework {
             baseName = "ComposeApp"

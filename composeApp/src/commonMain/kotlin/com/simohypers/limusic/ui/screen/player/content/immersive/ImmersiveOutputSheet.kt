@@ -189,25 +189,25 @@ internal fun ImmersiveOutputSheet(
                 // iOS's native picker owns ALL local system routes. Do not also render
                 // a generic row if a future backend publishes audioOutputs on iOS.
                 if (getPlatform() != Platform.iOS) {
-                outputs.forEach { output ->
-                    val playingHere = output.isActive && !castState.isRemote && !link.controlling
-                    OutputRow(
-                        icon = output.icon(),
-                        name = output.displayName(),
-                        status = if (playingHere) stringResource(Res.string.audio_output_playing_here) else output.kindLabel(),
-                        selected = playingHere,
-                        colors = colors,
-                        onClick = {
-                            // Coming back from a receiver: end the Cast session first, or the pick
-                            // would route a local player that is not the one playing.
-                            if (castState.isRemote) cast.disconnect()
-                            // Picking this phone's sound while the computer plays brings the music here.
-                            if (link.controlling) deviceLink.playOn(null)
-                            onSelectOutput(output)
-                            closeSheet()
-                        },
-                    )
-                }
+                    outputs.forEach { output ->
+                        val playingHere = output.isActive && !castState.isRemote && !link.controlling
+                        OutputRow(
+                            icon = output.icon(),
+                            name = output.displayName(),
+                            status = if (playingHere) stringResource(Res.string.audio_output_playing_here) else output.kindLabel(),
+                            selected = playingHere,
+                            colors = colors,
+                            onClick = {
+                                // Coming back from a receiver: end the Cast session first, or the pick
+                                // would route a local player that is not the one playing.
+                                if (castState.isRemote) cast.disconnect()
+                                // Picking this phone's sound while the computer plays brings the music here.
+                                if (link.controlling) deviceLink.playOn(null)
+                                onSelectOutput(output)
+                                closeSheet()
+                            },
+                        )
+                    }
                 }
                 if (cast.receivers.isNotEmpty()) {
                     HorizontalDivider(
