@@ -1,5 +1,34 @@
 # Limusic iOS: six-feature implementation plan
 
+## Current verified baseline — 14 December 2026
+
+The owner confirms independently reviewed Codemagic build #3 artifacts at source
+`e8e0c5b69aae05dac7108ff80928c286ee2122b6`, pipeline
+`39ecff638c761f34c6b192dce58f895c67cff22b`: native compilation, seven Kotlin
+simulator tests and two hosted Swift tests (zero failed/skipped), ARM64 iPhone build
+and a 42.48 MB unsigned IPA. Xcode 26.0.1/iPhone 16e/iOS26.0 simulator. No Android
+SDK installation was required. Build URL/ID and artifact SHA-256 were not supplied.
+
+The owner then signed and sideloaded that IPA from Linux and launched it on an
+**iPhone 17 Pro Max, iOS 27**. Sign-in/library loading, search, playback, skip/pause/
+resume, locked-screen playback, lock-screen controls, background playback, playlists/
+favourites and closing/reopening the app all passed manual baseline checks. Signing
+method and exact iOS27 minor/build were not supplied. This is owner-reported physical
+acceptance on that device, not a rerun by Codex or a claim of iOS16 hardware coverage.
+
+The baseline source/main remain unchanged. No feature PR is validated by this pass.
+Native test stages and dependency caching are prepared in draft PR #9; all builds
+and merges still require owner approval. Next: one serial combined AirPlay+romaji
+validation job, retaining separate immutable checkouts and individual results. Offline
+and widgets follow independently, then a separate reviewed integration proposal.
+Crossfade remains an isolated experiment; EQ/production graph changes require measured
+native/physical audio feasibility. Downloads/storageStats remain disabled.
+
+See the live [validation record and sequence](https://github.com/extremofr4n/limusic-ios/blob/ci/native-validation/NATIVE-VALIDATION-STATUS.md)
+and [draft CI proposal](https://github.com/extremofr4n/limusic-ios/pull/9). The remainder
+of this document is the original architecture audit: its unrun/blocker descriptions
+are historical, superseded by the exact-SHA evidence above where applicable.
+
 Audit date: 2026-12-14. Source baseline: 0faaf48297d4abf40d51fa204c8b7ffd0922ffa3.
 This plan implements exactly six requested features. No feature implementation is included in this foundation change.
 
