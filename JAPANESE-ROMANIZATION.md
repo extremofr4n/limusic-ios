@@ -20,16 +20,16 @@ spaces, emoji and digits are preserved; Japanese tokens use system readings wher
 with the shared kana converter as fallback. Unknown kanji are preserved rather than assigned
 invented readings. Native output may use macrons while Android's existing kana convention uses
 explicit long vowels (raamen/toukyou); these are documented spelling variants, not translated
-lyrics. Fixtures normalize only macrons/spacing for native-reading comparison.
+lyrics. Fixtures normalize macrons only and compare actual word spaces explicitly.
 
 Shared kana corrections implement Hepburn's t before chi in sokuon (matcha), and apostrophe
 separation after syllabic n before a vowel/y (shin'ya). Existing long vowels, settings, UI and
 Android processing are retained. The change improves these cases on both platforms.
 
 An all-kanji line cannot be distinguished from Chinese by Unicode. With Japanese enabled and
-Chinese disabled, all-Han lines now use Japanese. When both are enabled, the existing Chinese
-priority remains. No new language picker or metadata guessing is introduced. Songs with
-all-kanji lyrics and both languages enabled retain that documented ambiguity.
+Chinese disabled, all-Han lines now use Japanese. When both are enabled on iOS, Japanese is selected because Chinese is unsupported there.
+Android retains Chinese priority because its implementation is available. No new language picker or metadata guessing is introduced. Songs with
+all-kanji lyrics still require language preferences because Unicode alone cannot disambiguate them.
 
 The API transforms one String only; it neither parses nor rebuilds timed lyric models. The
 existing repository/UI still owns original lines, word/line timestamps and synchronization.
