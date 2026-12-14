@@ -64,3 +64,7 @@ except the two shared Hepburn fixes. Keep Chinese and other language behavior co
 CI/test evidence is recorded in the PR description. macOS simulator execution and physical
 phone acceptance remain required before merging. Existing GPL-3.0 licensing/attribution is
 preserved; Apple system APIs require no redistributed lexicon or new library license.
+
+## Recorded local evidence
+
+At dae7514, :lyricsService:testAndroidHostTest --tests '*JapaneseRomanizationTest*' passed on Temurin 21: 3 tests, zero failures/errors/skips; 23 Gradle tasks (15 executed). This validates common logic and compilation of the Android lyrics module, not native kanji readings. The initial local configuration attempt found nullable simulator device-ID assignment; it was corrected before the passing run. Native accuracy tests remain unrun.
