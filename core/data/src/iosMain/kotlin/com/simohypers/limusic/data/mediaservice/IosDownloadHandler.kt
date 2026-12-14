@@ -72,9 +72,11 @@ internal class IosDownloadHandler(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                refused += id
-                IosBackgroundDownloads.recordFailure()
-                this@IosDownloadHandler.songs.updateDownloadState(id, DownloadState.STATE_NOT_DOWNLOADED)
+                if (generations[id] == generation) {
+                    refused += id
+                    IosBackgroundDownloads.recordFailure()
+                    this@IosDownloadHandler.songs.updateDownloadState(id, DownloadState.STATE_NOT_DOWNLOADED)
+                }
             } finally { if (generations[id] == generation) wanted -= id }
         }
         reconcile()

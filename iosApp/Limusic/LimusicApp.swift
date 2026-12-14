@@ -31,6 +31,6 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {
-        MainViewControllerKt.handleBackgroundDownloads(identifier: identifier, completion: completionHandler)
+        MainViewControllerKt.handleBackgroundDownloads(identifier: identifier, completion: BlockOperation(block: completionHandler))
     }
 }
