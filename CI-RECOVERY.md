@@ -100,3 +100,14 @@ No new macOS build was launched. Run 49362600203 remains infrastructure evidence
 runner_id 0, no steps, failed allocation/capacity annotation; it is not a compilation
 failure and validates no app source. A valid runner label does not prove availability.
 Native execution still requires hosted capacity or a Mac and later a signed iPhone.
+
+## Latest follow-up (no CI dispatch)
+
+Read-only pull_request gate, owner/member/collaborator/bot exemptions, contributor
+limits and repository-wide settings are unchanged. Re-ran Node gate fixtures:
+10 passed. Re-ran actionlint across all five workflows: passed (shellcheck/pyflakes
+still unavailable). No native build or test was launched or claimed as passing.
+The six-feature merge/dependency/conflict proposal is INTEGRATION-PLAN.md on the
+feature/offline-downloads branch, linked from PR #5. It authorizes no merge or build.
+Linux offline controller/policy tests now total 15 passing cases; Apple adapters,
+UI and physical lifecycle acceptance are not covered by that local result.
