@@ -85,3 +85,18 @@ branches also use independent, non-cancelling attempt groups; their tests remain
 intact and no feature macOS jobs were dispatched. Baseline e8e0c5b is unchanged.
 PR #5 common policy suite passed 5 tests (no failures/errors/skips); native tests and
 Apple/device acceptance remain blocked. No baseline/native/IPA success is claimed.
+
+## Follow-up review: owner exemption and platform boundaries
+
+The checked-in job condition and script now pass 10 local Node fixtures. OWNER with
+six draft PRs skips before any API validation; MEMBER and Bot exemptions are also
+covered. Contributor drafts still count toward the original limit of two total open
+PRs; 400-line/accepted/priority rules remain unchanged. The repository API confirms
+PRs #1–#6 are all draft with author_association OWNER. This is local condition testing
+plus live metadata, NOT a successfully executed GitHub gate run. The read-only
+pull_request event and security settings are unchanged by this follow-up.
+
+No new macOS build was launched. Run 49362600203 remains infrastructure evidence:
+runner_id 0, no steps, failed allocation/capacity annotation; it is not a compilation
+failure and validates no app source. A valid runner label does not prove availability.
+Native execution still requires hosted capacity or a Mac and later a signed iPhone.
