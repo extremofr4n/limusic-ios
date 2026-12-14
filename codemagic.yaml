@@ -1,0 +1,36 @@
+# Unactivated fallback proposal. No automatic triggers, secrets, signing or publishing.
+workflows:
+  baseline-native:
+    name: Limusic pinned baseline native validation
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    environment:
+      xcode: 26.0
+      java: 21
+      vars:
+        LIMUSIC_NATIVE_OUTPUT: /tmp/limusic-native-artifacts
+    scripts:
+      - name: Refuse duplicate GitHub Apple attempts
+        script: python3 ci/apple/validation.py no-active extremofr4n/limusic-ios
+      - name: Prepare tools and pinned source
+        script: |
+          set -euo pipefail
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          test -n "$ANDROID_HOME"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;37.0.0"
+          git clone --no-checkout https://github.com/extremofr4n/limusic-ios.git native-source
+          git -C native-source checkout --detach "$(python3 ci/apple/validation.py source baseline)"
+      - name: Compile, execute tests, then package unsigned IPA
+        script: |
+          set -euo pipefail
+          # Also ensure no external-provider build is already active before starting manually.
+          python3 ci/apple/validation.py no-active extremofr4n/limusic-ios
+          bash ci/apple/validate.sh "$CM_BUILD_DIR/native-source" baseline true
+    artifacts:
+      - /tmp/limusic-native-artifacts/*.txt
+      - /tmp/limusic-native-artifacts/*.log
+      - /tmp/limusic-native-artifacts/*.json
+      - /tmp/limusic-native-artifacts/*.ipa
+      - /tmp/limusic-native-artifacts/NativeTests.xcresult
+      - /tmp/limusic-native-artifacts/kotlin-test-results/**
+      - native-source/core/common/build/test-results/iosSimulatorArm64Test/**
