@@ -20,9 +20,16 @@ struct LimusicApp: App {
 
 /// Hosts the shared Compose UI; `MainViewControllerKt` is the Kotlin file's generated class.
 struct ComposeRoot: UIViewControllerRepresentable {
+    final class Coordinator { var widgetToken: Int64? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIViewController(context: Context) -> UIViewController {
-        NowPlayingBridgeKt.setNowPlayingWidgetObserver(observer: WidgetSnapshotPublisher.shared)
+        context.coordinator.widgetToken = NowPlayingBridgeKt.setNowPlayingWidgetObserver(observer: WidgetSnapshotPublisher.shared)
         return MainViewControllerKt.MainViewController()
+    }
+
+    static func dismantleUIViewController(_ controller: UIViewController, coordinator: Coordinator) {
+        if let token = coordinator.widgetToken { NowPlayingBridgeKt.clearNowPlayingWidgetObserver(token: token) }
+        coordinator.widgetToken = nil
     }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}

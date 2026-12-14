@@ -61,9 +61,8 @@ interface NowPlayingWidgetObserver {
     fun update(title: String?, artist: String?, artwork: UIImage?)
 }
 
-fun setNowPlayingWidgetObserver(observer: NowPlayingWidgetObserver) {
-    NowPlayingBridge.setWidgetObserver(observer)
-}
+fun setNowPlayingWidgetObserver(observer: NowPlayingWidgetObserver): Long = NowPlayingBridge.setWidgetObserver(observer)
+fun clearNowPlayingWidgetObserver(token: Long) { NowPlayingBridge.clearWidgetObserver(token) }
 
 /**
  * Feeds iOS's now-playing panel (lock screen, Control Center, AirPods, CarPlay) from the shared
@@ -97,9 +96,15 @@ internal object NowPlayingBridge {
     private var widgetObserver: NowPlayingWidgetObserver? = null
     private var resumeAfterInterruption = false
 
-    fun setWidgetObserver(observer: NowPlayingWidgetObserver) {
+    private var widgetToken = 0L
+    fun setWidgetObserver(observer: NowPlayingWidgetObserver): Long {
         widgetObserver = observer
+        val token = ++widgetToken
         handler?.let(::publish)
+        return token
+    }
+    fun clearWidgetObserver(token: Long) {
+        if (token == widgetToken) widgetObserver = null
     }
 
     fun start() {

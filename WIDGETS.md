@@ -37,3 +37,21 @@ expiry behavior, VoiceOver, light and dark appearance, missing artwork and the
 offline snapshot. Verify that app audio and lock-screen commands still work. When
 integrating the offline branch, retain its existing app delegate and verify widgets
 with local artwork after a cold launch.
+
+## Follow-up preparation
+
+Publisher coalesces rapid updates to one latest pending image/metadata pair, bounds JPEG
+encoding to nine attempts (216/144/96px and three qualities), and omits images above 96KiB.
+A Foundation-only reload gate requests one immediate and one trailing reload per five-minute
+window. Fake-clock rapid-update/expiry checks are in WidgetSnapshotChecks. Run it with
+WidgetReloadGate.swift added to the swiftc input list. Swift/SwiftUI/UIKit are unavailable
+on this Linux machine: these fixtures are NOT executed here. Rendering/compression,
+actual WidgetKit scheduling and rapid track-change artwork correctness require Apple tests.
+
+Observer registration now has an ownership token; dismantling an older Compose host cannot
+unregister a newer host. It does not stop the playback bridge or lock-screen handlers.
+This branch keeps the baseline SwiftUI app; when integrating offline PR #5, retain
+DownloadAppDelegate/its completion protocol and combine these Coordinator methods rather
+than replacing either app root. App Group identities/entitlements remain matched; XcodeGen
+and Swift generated bridge signatures have not been compiled. iOS 16 uses only app-opening
+links; no iOS 17 interactive controls were added. Entitlements require signed-device validation.

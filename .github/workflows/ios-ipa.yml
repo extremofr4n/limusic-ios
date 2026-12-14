@@ -68,7 +68,7 @@ jobs:
 
       - name: Test the widget snapshot
         run: |
-          swiftc iosApp/SharedWidget/WidgetSnapshot.swift iosApp/WidgetTests/WidgetSnapshotChecks.swift \
+          swiftc iosApp/SharedWidget/WidgetSnapshot.swift iosApp/SharedWidget/WidgetReloadGate.swift iosApp/WidgetTests/WidgetSnapshotChecks.swift \
             -o "$RUNNER_TEMP/limusic-widget-checks"
           "$RUNNER_TEMP/limusic-widget-checks"
 

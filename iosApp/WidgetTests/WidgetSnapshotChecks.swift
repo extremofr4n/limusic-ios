@@ -25,6 +25,20 @@ struct WidgetSnapshotChecks {
         let oversized = WidgetSnapshot(title: "Track", artist: "https://example.com",
                                        artwork: Data(repeating: 0, count: WidgetSnapshot.artworkLimit + 1))
         precondition(oversized?.artist == nil && oversized?.artwork == nil)
+        var gate = WidgetReloadGate()
+        precondition(gate.request(at: now) == 0)
+        precondition(gate.request(at: now.addingTimeInterval(1)) == 299)
+        for tick in 2..<300 { precondition(gate.request(at: now.addingTimeInterval(Double(tick))) == nil) }
+        precondition(!gate.fire(at: now.addingTimeInterval(299)))
+        precondition(gate.fire(at: now.addingTimeInterval(300)))
+        precondition(!gate.fire(at: now.addingTimeInterval(300)))
+        precondition(gate.request(at: now.addingTimeInterval(301)) == 299)
+        // Latest rapid-track snapshot survives serialization, including clear/no-track state.
+        var latest: WidgetSnapshot?
+        for i in 0..<100 { latest = WidgetSnapshot(title: "Track \(i)", artist: "Artist", artwork: nil, date: now) }
+        precondition(latest?.title == "Track 99")
+        latest = WidgetSnapshot(title: nil, artist: nil, artwork: nil, date: now)
+        precondition(latest == nil)
         print("Widget snapshot round trip, privacy, expiry, version, corruption and size checks passed")
     }
 }
