@@ -2,12 +2,14 @@ package com.simohypers.limusic.common
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 /** Owned by the handler's serial dispatcher. No resolution is allowed before restoration. */
 class OfflineRequestState {
     private var restored = false
     private var sequence = 0L
     private val pending = mutableMapOf<String, Long>()
+    fun restorationStarted() { restored = false }
     fun restorationFinished() { restored = true }
     fun pendingIds(): Set<String> = pending.keys.toSet()
     fun begin(id: String, active: Collection<String>, completed: Boolean): Long? {
@@ -39,4 +41,44 @@ suspend fun retryOfflineMetadata(
         if (index < 2) pause(if (index == 0) 2_000 else 10_000)
     }
     return OfflineMetadataResult(lyricsDone, artworkDone)
+}
+
+enum class OfflineRestorePhase { WAITING, RESTORING, READY, FAILED }
+
+/** A retryable barrier. Only a successful inventory + reconciliation opens request creation. */
+class OfflineRestorationController(private val requests: OfflineRequestState) {
+    private val lock = kotlinx.coroutines.sync.Mutex()
+    private val phase = kotlinx.coroutines.flow.MutableStateFlow(OfflineRestorePhase.WAITING)
+    val state: kotlinx.coroutines.flow.StateFlow<OfflineRestorePhase> get() = phase
+    fun invalidate() {
+        requests.restorationStarted()
+        phase.value = OfflineRestorePhase.FAILED
+    }
+    suspend fun awaitReady(): Boolean = state.first {
+        it == OfflineRestorePhase.READY || it == OfflineRestorePhase.FAILED
+    } == OfflineRestorePhase.READY
+
+    suspend fun recover(
+        inventory: suspend () -> Unit,
+        reconcile: suspend () -> Unit,
+        scheduleMetadata: suspend () -> Unit,
+    ): Boolean {
+        if (!lock.tryLock()) return false // Coalesce overlapping Resume; no duplicate recovery.
+        requests.restorationStarted()
+        phase.value = OfflineRestorePhase.RESTORING
+        try {
+            inventory()
+            reconcile()
+            scheduleMetadata() // Explicit trigger; never waits for a progress/onChange event.
+            requests.restorationFinished()
+            phase.value = OfflineRestorePhase.READY
+            return true
+        } catch (cancelled: CancellationException) {
+            phase.value = OfflineRestorePhase.FAILED
+            throw cancelled
+        } catch (_: Exception) {
+            phase.value = OfflineRestorePhase.FAILED
+            return false
+        } finally { lock.unlock() }
+    }
 }

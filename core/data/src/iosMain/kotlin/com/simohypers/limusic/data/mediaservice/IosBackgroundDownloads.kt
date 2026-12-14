@@ -37,7 +37,7 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
             com.simohypers.limusic.logger.Logger.e("Offline", "Could not restore native transfer state")
         })
     private var restoring = false
-    private val readyCallbacks = mutableListOf<() -> Unit>()
+    private val readyCallbacks = mutableListOf<(Boolean) -> Unit>()
     private val completions = mutableListOf<() -> Unit>()
     private val active = MutableStateFlow<List<String>>(emptyList())
     val queue = MutableStateFlow(DownloadQueue())
@@ -52,13 +52,13 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
         }
         NSURLSession.sessionWithConfiguration(configuration, this, delegateQueue)
     }
-    fun restore(ready: () -> Unit = {}) = state {
+    fun restore(ready: (Boolean) -> Unit = {}) = state {
         readyCallbacks += ready
         if (restoring) return@state
         restoring = true
-        session.getAllTasksWithCompletionHandler { saved ->
+        try { session.getAllTasksWithCompletionHandler { saved ->
             worker.launch { state {
-                try {
+                val success = try {
                     class SessionTransfer(val native: NSURLSessionDownloadTask) : RestorableTransfer {
                         override val videoId get() = native.taskDescription
                         override val taskId get() = native.taskIdentifier.toLong()
@@ -77,14 +77,20 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
                     )
                     IosOfflineStore.refreshArtwork()
                     publish()
-                } finally {
-                    restoring = false
-                    val callbacks = readyCallbacks.toList()
-                    readyCallbacks.clear()
-                    callbacks.forEach { it() }
+                    true
+                } catch (_: Exception) {
+                    com.simohypers.limusic.logger.Logger.e("Offline", "Native inventory restoration failed")
+                    false
                 }
+                finishRestoration(success)
             } }
-        }
+        } } catch (_: Exception) { finishRestoration(false) }
+    }
+    private fun finishRestoration(success: Boolean) {
+        restoring = false
+        val callbacks = readyCallbacks.toList()
+        readyCallbacks.clear()
+        callbacks.forEach { it(success) }
     }
     fun recordFailure() = state { failed++; publish() }
     fun receiveEvents(sessionId: String, callback: () -> Unit) {

@@ -2,6 +2,9 @@ package com.simohypers.limusic.data.mediaservice
 
 import com.simohypers.limusic.common.isSafeOfflineId
 import com.simohypers.limusic.common.OfflineRequestState
+import com.simohypers.limusic.common.OfflineRestorationController
+import com.simohypers.limusic.common.OfflineRestorePhase
+import com.simohypers.limusic.domain.data.model.download.DownloadQueue
 import com.simohypers.limusic.common.retryOfflineMetadata
 import com.simohypers.limusic.domain.data.entities.DownloadState
 import com.simohypers.limusic.domain.data.entities.SongEntity
@@ -28,35 +31,61 @@ internal class IosDownloadHandler(
             com.simohypers.limusic.logger.Logger.e("Offline", "Could not reconcile local download state")
         })
     private val requests = OfflineRequestState()
-    private val restored = CompletableDeferred<Unit>()
+    private val restoration = OfflineRestorationController(requests)
+    private val deferredRequests = mutableMapOf<String, SongEntity>()
     private val stateLock = Mutex()
     private val metadataAttempted = mutableSetOf<String>()
     private val metadataFailed = mutableSetOf<String>()
     private val metadataJobs = mutableMapOf<String, Job>()
-    override val queue = IosBackgroundDownloads.queue.asStateFlow()
+    override val queue = combine(IosBackgroundDownloads.queue, restoration.state) { queue, phase ->
+        queue.copy(restorationFailed = phase == OfflineRestorePhase.FAILED,
+            paused = queue.paused || phase != OfflineRestorePhase.READY)
+    }.stateIn(scope, SharingStarted.Eagerly, DownloadQueue(paused = true))
     init {
         IosBackgroundDownloads.onChange = {
-            scope.launch { if (restored.isCompleted && !restored.isCancelled) reconcile() }
+            scope.launch { if (restoration.state.value == OfflineRestorePhase.READY) reconcile() }
         }
-        scope.launch { IosBackgroundDownloads.restore {
-            scope.launch {
-                try {
-                val leftovers = songs.getAllSongs(Int.MAX_VALUE).first().filter {
+        scope.launch { recover(explicitResume = false, resumeTransfers = false) }
+    }
+    private suspend fun restoreInventory() = suspendCancellableCoroutine<Unit> { continuation ->
+        IosBackgroundDownloads.restore { success ->
+            if (continuation.isActive) continuation.resumeWith(
+                if (success) Result.success(Unit) else Result.failure(IllegalStateException("Offline restoration failed")))
+        }
+    }
+    private suspend fun recover(explicitResume: Boolean, resumeTransfers: Boolean) {
+        var leftovers = emptyList<SongEntity>()
+        val ready = restoration.recover(
+            inventory = {
+                check(withTimeoutOrNull(30_000) { restoreInventory(); true } == true) { "Offline restoration timed out" }
+            },
+            reconcile = {
+                leftovers = songs.getAllSongs(Int.MAX_VALUE).first().filter {
                     it.downloadState == DownloadState.STATE_PREPARING ||
                         it.downloadState == DownloadState.STATE_DOWNLOADING
                 }
                 reconcile()
-                requests.restorationFinished()
-                restored.complete(Unit)
-                // Catch completion events that arrived while initial reconciliation was gated.
-                reconcile()
-                downloadTracks(leftovers)
-                } catch (error: Exception) {
-                    restored.completeExceptionally(error)
-                    throw error
+            },
+            scheduleMetadata = {
+                if (explicitResume) {
+                    metadataAttempted.removeAll(metadataFailed)
+                    metadataFailed.clear()
                 }
-            }
-        } }
+                // Directly starts eligible metadata jobs after inventory, even with no progress event.
+                reconcile()
+            },
+        )
+        if (!ready) return
+        try {
+            reconcile() // Catch completions gated during the initial inventory.
+            if (resumeTransfers) IosBackgroundDownloads.setPaused(false)
+            val pending = deferredRequests.values.toList()
+            deferredRequests.clear()
+            downloadTracks((leftovers + pending).distinctBy { it.videoId })
+        } catch (cancelled: CancellationException) {
+            restoration.invalidate()
+            throw cancelled
+        } catch (_: Exception) { restoration.invalidate() }
     }
     private suspend fun reconcile() = stateLock.withLock {
         val completed = IosOfflineStore.completed()
@@ -86,7 +115,11 @@ internal class IosDownloadHandler(
         }
     }
     override suspend fun downloadTracks(songs: List<SongEntity>): List<String> = withContext(scope.coroutineContext) {
-        restored.await() // No public request may race the first URLSession task inventory.
+        if (!restoration.awaitReady()) {
+            songs.filter { isSafeOfflineId(it.videoId) }.forEach { deferredRequests[it.videoId] = it }
+            return@withContext emptyList() // Infrastructure failure is not a YouTube refusal.
+        }
+        // Failed restoration leaves the barrier closed; Resume retries in-memory requests too.
         val refused = mutableListOf<String>()
         this@IosDownloadHandler.songs.insertSongs(songs)
         for (song in songs.distinctBy { it.videoId }) {
@@ -103,8 +136,9 @@ internal class IosDownloadHandler(
                 if (!requests.owns(id, generation)) continue
                 require(url?.startsWith("https://") == true && format?.mimeType?.contains("mp4") == true)
                 val bytes = requireNotNull(format?.contentLength).also { require(it > 0) }
-                IosBackgroundDownloads.enqueue(id, requireNotNull(url).substringBefore("&range="), bytes,
-                    settings.downloadWifiOnly.first() == "TRUE")
+                val wifiOnly = settings.downloadWifiOnly.first() == "TRUE"
+                if (!restoration.awaitReady() || !requests.owns(id, generation)) continue
+                IosBackgroundDownloads.enqueue(id, requireNotNull(url).substringBefore("&range="), bytes, wifiOnly)
                 this@IosDownloadHandler.songs.updateDownloadState(id, DownloadState.STATE_DOWNLOADING)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -122,6 +156,7 @@ internal class IosDownloadHandler(
     override fun removeDownload(videoId: String) {
         scope.launch {
             if (!isSafeOfflineId(videoId)) return@launch
+            deferredRequests.remove(videoId)
             requests.cancel(videoId)
             metadataJobs.remove(videoId)?.cancel()
             metadataAttempted.remove(videoId)
@@ -137,6 +172,7 @@ internal class IosDownloadHandler(
     override fun removeAllDownloads() {
         scope.launch {
             val ids = (requests.pendingIds() + IosBackgroundDownloads.activeIds() + IosOfflineStore.allIds()).toSet()
+            deferredRequests.clear()
             requests.pendingIds().forEach(requests::cancel)
             metadataJobs.values.forEach { it.cancel() }
             metadataJobs.clear()
@@ -146,13 +182,13 @@ internal class IosDownloadHandler(
             songs.forgetAllDownloads()
         }
     }
-    override fun setPaused(paused: Boolean) { scope.launch { IosBackgroundDownloads.setPaused(paused) } }
-    override fun resumeLeftovers() {
+    override fun setPaused(paused: Boolean) {
         scope.launch {
-            // Explicit foreground Resume starts one new bounded cycle for exhausted metadata.
-            metadataAttempted.removeAll(metadataFailed)
-            metadataFailed.clear()
-            IosBackgroundDownloads.restore()
+            if (paused) IosBackgroundDownloads.setPaused(true)
+            else recover(explicitResume = true, resumeTransfers = true)
         }
+    }
+    override fun resumeLeftovers() {
+        scope.launch { recover(explicitResume = true, resumeTransfers = false) }
     }
 }

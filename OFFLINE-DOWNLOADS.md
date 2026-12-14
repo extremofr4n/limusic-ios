@@ -130,3 +130,31 @@ playback links and idempotent cleanup; real AVPlayer stop/cancel cleanup remains
 macOS/device acceptance gate. See OFFLINE-VALIDATION.md for platform boundaries.
 
 Initial onChange reconciliation now waits for the restoration barrier, preserving stale Room rows long enough to retry missing tasks. A second reconciliation after the barrier catches completion events received during initial loading. Existing retained artwork is reused across bounded retry cycles instead of fetched again. These native integration paths still require Apple validation.
+
+## Follow-up: explicit Resume and recoverable initialization
+
+OfflineRestorationController replaces the one-shot deferred failure. Its WAITING /
+RESTORING / READY / FAILED state is observed in the queue. Failed inventory, timeout
+(30 seconds), or reconciliation closes the request barrier and exposes a localized
+restoration-error row with Resume in the existing downloads view, even with zero
+remaining tasks. The downloads feature is still disabled, so this row's actual
+rendering/interaction has NOT been verified on a device.
+
+Resume explicitly awaits the native inventory, reconciles, resets exhausted metadata
+eligibility and directly reconciles/schedules a fresh bounded cycle. It does not
+need a progress event. Overlapping Resume calls coalesce. Initialization failures
+are reported by the native restore callback rather than an unconditional success
+callback; a failed/late reconciliation cannot leave a ready request gate behind.
+New requests received while restoration is failed are held by ID in memory (not
+misreported as YouTube refusals), and retried after successful Resume. They are not
+durable if the process exits before storage recovery; existing Room queued work is
+recovered separately. No stream resolution or transfer creation bypasses the gate.
+In-flight resolution rechecks readiness and ownership immediately before enqueue.
+
+Executed on Linux: 15 offline tests passed, zero failures/errors/skips; eight Gradle
+tasks (six executed). Five new deterministic fixtures cover event-independent fresh
+metadata scheduling, visible failure state/retry, reconciliation failure, overlapping
+Resume, and late failure re-closing the barrier. No fake-clock waits or external
+services are required. These validate the production shared controller, not the
+native adapter, Room integration or Compose error row. Apple/physical acceptance
+remains blocked; no native pass, merge or new macOS attempt is claimed.

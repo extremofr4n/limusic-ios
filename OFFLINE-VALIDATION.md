@@ -31,3 +31,10 @@ then run `:data:iosSimulatorArm64Test` filtered for IosRestoreInventoryTest and
 IosOfflineStoreTest, and the existing Apple compile/IPA workflows when capacity
 recovers. No Apple command in this document is presented as executed or passing.
 Do not launch parallel duplicate macOS attempts or weaken assertions to get a pass.
+
+Follow-up executed evidence: 15 common offline tests now pass (the prior 10 plus
+5 OfflineRestorationControllerTest fixtures). Error-state observation and fresh-cycle
+scheduling are deterministic Linux checks. Native failure propagation, UI visibility
+while the feature is enabled, and actual user Resume still require Apple/device
+integration. Flags stay disabled. The six-feature merge/conflict plan is in
+INTEGRATION-PLAN.md; it proposes no merge or CI dispatch.

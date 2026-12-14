@@ -38,4 +38,6 @@ data class DownloadQueue(
     val waitingForWifi: Boolean = false,
     val offline: Boolean = false,
     val blocked: String? = null,
+    /** iOS restoration failed; Resume retries the closed barrier before starting transfers. */
+    val restorationFailed: Boolean = false,
 )
