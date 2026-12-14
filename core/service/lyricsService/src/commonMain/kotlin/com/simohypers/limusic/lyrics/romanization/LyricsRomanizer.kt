@@ -23,7 +23,7 @@ object LyricsRomanizer {
         if (line.isBlank() || enabled.isEmpty()) return null
 
         val romanized =
-            when (detectScript(line)) {
+            when (romanizationScript(line, enabled)) {
                 LineScript.LATIN -> null
 
                 LineScript.JAPANESE ->
@@ -51,4 +51,12 @@ object LyricsRomanizer {
         // Showing it under the original would just print the same thing twice.
         return romanized.takeIf { it.isNotBlank() && it != line }
     }
+}
+
+/** All-Han text is ambiguous: prefer Japanese only when Chinese is not selected. */
+internal fun romanizationScript(line: String, enabled: Set<RomanizationLanguage>): LineScript {
+    val script = detectScript(line)
+    return if (script == LineScript.HAN && RomanizationLanguage.JAPANESE in enabled &&
+        RomanizationLanguage.CHINESE !in enabled
+    ) LineScript.JAPANESE else script
 }

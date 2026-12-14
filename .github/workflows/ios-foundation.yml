@@ -71,6 +71,23 @@ jobs:
             :composeApp:compileKotlinIosArm64 \
             :composeApp:compileKotlinIosSimulatorArm64
 
+      - name: Run native Japanese reading tests on an available iPhone simulator
+        run: |
+          DEVICE_ID=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for runtime,devices in d["devices"].items() if "iOS" in runtime for x in devices if "iPhone" in x["name"] and x.get("isAvailable",False)))')
+          xcrun simctl boot "$DEVICE_ID" || xcrun simctl list devices booted | grep -F "$DEVICE_ID"
+          xcrun simctl bootstatus "$DEVICE_ID" -b
+          ./gradlew --no-daemon --max-workers=2 -PiosTestDeviceId="$DEVICE_ID" \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseParallelGC" \
+            :lyricsService:iosSimulatorArm64Test --tests '*Japanese*'
+
+      - name: Upload native test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: japanese-native-test-results
+          path: core/service/lyricsService/build/test-results/iosSimulatorArm64Test/
+          if-no-files-found: warn
+
       # Keep the phase-0 verdict visible even when the log scrolls.
       - name: Summary
         if: always()
