@@ -128,3 +128,5 @@ tasks (seven executed). Retry tests inject a fake delay collector, so no wall-cl
 wait or external API is required. Native lease tests additionally cover two independent
 playback links and idempotent cleanup; real AVPlayer stop/cancel cleanup remains a
 macOS/device acceptance gate. See OFFLINE-VALIDATION.md for platform boundaries.
+
+Initial onChange reconciliation now waits for the restoration barrier, preserving stale Room rows long enough to retry missing tasks. A second reconciliation after the barrier catches completion events received during initial loading. Existing retained artwork is reused across bounded retry cycles instead of fetched again. These native integration paths still require Apple validation.

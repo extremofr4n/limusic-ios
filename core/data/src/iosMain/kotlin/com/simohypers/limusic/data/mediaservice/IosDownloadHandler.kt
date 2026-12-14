@@ -35,7 +35,9 @@ internal class IosDownloadHandler(
     private val metadataJobs = mutableMapOf<String, Job>()
     override val queue = IosBackgroundDownloads.queue.asStateFlow()
     init {
-        IosBackgroundDownloads.onChange = { scope.launch { reconcile() } }
+        IosBackgroundDownloads.onChange = {
+            scope.launch { if (restored.isCompleted && !restored.isCancelled) reconcile() }
+        }
         scope.launch { IosBackgroundDownloads.restore {
             scope.launch {
                 try {
@@ -46,6 +48,8 @@ internal class IosDownloadHandler(
                 reconcile()
                 requests.restorationFinished()
                 restored.complete(Unit)
+                // Catch completion events that arrived while initial reconciliation was gated.
+                reconcile()
                 downloadTracks(leftovers)
                 } catch (error: Exception) {
                     restored.completeExceptionally(error)

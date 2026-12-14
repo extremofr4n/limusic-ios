@@ -15,6 +15,7 @@ internal suspend fun retainOfflineArtwork(id: String, thumbnail: String?): Boole
     if (remote.scheme != "https" || remote.user != null || remote.password != null ||
         listOf("ytimg.com", "ggpht.com", "googleusercontent.com").none { host == it || host.endsWith(".$it") }
     ) return true
+    if (retainedOfflineArtwork(requireNotNull(thumbnail)) != null) return true
     return suspendCancellableCoroutine<Boolean> { continuation ->
         val task = NSURLSession.sharedSession.downloadTaskWithURL(remote) { location, response, error ->
             if (continuation.isActive) {
