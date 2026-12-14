@@ -172,9 +172,13 @@ private fun imageLoader(context: PlatformContext): ImageLoader =
     ImageLoader
         .Builder(context)
         .components {
-            add(object : coil3.map.Mapper<String, String> {
-                override fun map(data: String, options: coil3.request.Options): String? =
-                    com.simohypers.limusic.common.OfflineArtwork.paths.value[data]
+            add(object : coil3.intercept.Interceptor {
+                override suspend fun intercept(chain: coil3.intercept.Interceptor.Chain): coil3.request.ImageResult {
+                    val original = chain.request.data as? String ?: return chain.proceed()
+                    val local = com.simohypers.limusic.data.mediaservice.retainedOfflineArtwork(original)
+                        ?: return chain.proceed()
+                    return chain.withRequest(chain.request.newBuilder().data(local).build()).proceed()
+                }
             })
             add(KtorNetworkFetcherFactory(httpClient = { platformHttpClient() }))
         }.diskCache(

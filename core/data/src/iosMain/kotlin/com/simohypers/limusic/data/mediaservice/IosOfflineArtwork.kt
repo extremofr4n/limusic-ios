@@ -3,6 +3,7 @@
 package com.simohypers.limusic.data.mediaservice
 
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.IO
 import okio.Path.Companion.toPath
 import platform.Foundation.*
 import kotlin.coroutines.resume
@@ -30,4 +31,9 @@ internal suspend fun retainOfflineArtwork(id: String, thumbnail: String?) {
         continuation.invokeOnCancellation { task.cancel() }
         task.resume()
     }
+}
+
+/** Image-pipeline suspension waits for the initial disk index without blocking UI composition. */
+suspend fun retainedOfflineArtwork(url: String): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    IosOfflineStore.artworkPathFor(url)
 }

@@ -1,11 +1,21 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
 package com.simohypers.limusic.data.mediaservice
 
 import kotlin.test.*
+import platform.Foundation.*
 import okio.FileSystem
 import okio.Path.Companion.toPath
 
 /** Receipt integrity tests, not proof of AVAsset decoding/background-session behavior. */
 class IosOfflineStoreTest {
+    @Test fun generatedMediaDirectoryIsExcludedFromBackup() {
+        val root = IosOfflineStore.file("backup_test_fixture", "part").parent!!
+        val values = NSURL.fileURLWithPath(root.toString())
+            .resourceValuesForKeys(listOf(NSURLIsExcludedFromBackupKey), null)
+        val flag = values?.get(NSURLIsExcludedFromBackupKey)
+        assertTrue(flag == true || (flag as? NSNumber)?.boolValue == true)
+    }
     @Test fun interruptedPromotionAndRetriedTaskRecovery() {
         val id = "offline_recovery_test_fixture"
         IosOfflineStore.remove(id)

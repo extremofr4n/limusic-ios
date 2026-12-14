@@ -16,6 +16,8 @@ internal object IosOfflineStore {
         try { return block() } finally { lock.unlock() }
     }
     private val fs = FileSystem.SYSTEM
+    private var artworkReady = false
+    private var artworkIndex: Map<String, String> = emptyMap()
     private val root by lazy {
         val path = iosDirectory("offline-audio").toPath()
         check(NSURL.fileURLWithPath(path.toString()).setResourceValue(true,
@@ -106,11 +108,19 @@ internal object IosOfflineStore {
         fs.atomicMove(file(id, "art.url.tmp"), file(id, "art.url"))
         refreshArtwork()
     }
+    fun artworkPathFor(url: String): String? = guarded {
+        if (!artworkReady) refreshArtwork()
+        artworkIndex[url]?.takeIf {
+            val path = NSURL.URLWithString(it)?.path
+            path != null && fs.exists(path.toPath())
+        }
+    }
     fun refreshArtwork() = guarded {
-        OfflineArtwork.paths.value = fs.list(root).filter { it.name.endsWith(".art.url") }.mapNotNull {
+        artworkIndex = fs.list(root).filter { it.name.endsWith(".art.url") }.mapNotNull {
             val id = it.name.removeSuffix(".art.url")
             val art = file(id, "art")
             if (fs.exists(art)) fs.read(it) { readUtf8() } to (NSURL.fileURLWithPath(art.toString()).absoluteString ?: art.toString()) else null
         }.toMap()
+        artworkReady = true
     }
 }

@@ -27,7 +27,15 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
         lock.lock()
         try { return block() } finally { lock.unlock() }
     }
-    private val worker = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private inline fun nativeEvent(block: () -> Unit) {
+        try { state(block) } catch (_: Exception) {
+            com.simohypers.limusic.logger.Logger.e("Offline", "Native transfer event could not be persisted")
+        }
+    }
+    private val worker = CoroutineScope(SupervisorJob() + Dispatchers.IO +
+        CoroutineExceptionHandler { _, _ ->
+            com.simohypers.limusic.logger.Logger.e("Offline", "Could not restore native transfer state")
+        })
     private var restoring = false
     private val readyCallbacks = mutableListOf<() -> Unit>()
     private val completions = mutableListOf<() -> Unit>()
@@ -55,7 +63,7 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
                         task.taskDescription?.let { id ->
                             if (isSafeOfflineId(id) && IosOfflineStore.expected(id, task.taskIdentifier.toLong()) != null) {
                                 tasks[id] = task
-                                progress.putIfAbsent(id, 0f)
+                                if (id !in progress) progress[id] = 0f
                                 if (task.state == NSURLSessionTaskStateSuspended) paused = true
                                 // Observe running/suspended tasks. Restoration NEVER restarts them.
                             } else task.cancel()
@@ -90,7 +98,8 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
         request.allowsCellularAccess = !wifiOnly
         val task = session.downloadTaskWithRequest(request)
         task.taskDescription = id
-        IosOfflineStore.pending(id, task.taskIdentifier.toLong(), expected)
+        try { IosOfflineStore.pending(id, task.taskIdentifier.toLong(), expected) }
+        catch (error: Exception) { task.cancel(); throw error }
         tasks[id] = task
         progress[id] = 0f
         if (!paused) task.resume()
@@ -119,17 +128,23 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
         if (notify) onChange?.invoke()
     }
     override fun URLSession(session: NSURLSession, downloadTask: NSURLSessionDownloadTask,
-        didWriteData: Long, totalBytesWritten: Long, totalBytesExpectedToWrite: Long) = state {
-        val id = downloadTask.taskDescription ?: return@state
-        if (tasks[id] != downloadTask) return@state
+        didWriteData: Long, totalBytesWritten: Long, totalBytesExpectedToWrite: Long) = nativeEvent {
+        val id = downloadTask.taskDescription ?: return@nativeEvent
+        if (tasks[id] != downloadTask) return@nativeEvent
         progress[id] = if (totalBytesExpectedToWrite > 0)
             (totalBytesWritten.toDouble() / totalBytesExpectedToWrite).toFloat().coerceIn(0f, 1f) else 0f
         publish(notify = false)
     }
     override fun URLSession(session: NSURLSession, downloadTask: NSURLSessionDownloadTask,
-        didFinishDownloadingToURL: NSURL) = state {
-        val id = downloadTask.taskDescription ?: return@state
-        val expected = IosOfflineStore.expected(id, downloadTask.taskIdentifier.toLong()) ?: return@state
+        didFinishDownloadingToURL: NSURL) = nativeEvent {
+        val id = downloadTask.taskDescription ?: return@nativeEvent
+        val expected = IosOfflineStore.expected(id, downloadTask.taskIdentifier.toLong())
+        if (expected == null) {
+            if (tasks[id] == downloadTask) {
+                tasks.remove(id); progress.remove(id); failed++; publish()
+            }
+            return@nativeEvent
+        }
         val success = runCatching {
             val partial = IosOfflineStore.file(id, "part")
             val manager = NSFileManager.defaultManager
@@ -148,15 +163,20 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
             check(IosOfflineStore.expected(id, downloadTask.taskIdentifier.toLong()) == expected)
             IosOfflineStore.commit(id, partial)
         }.isSuccess
-        if (success) done++ else { failed++; IosOfflineStore.remove(id) }
+        if (success) done++ else {
+            failed++
+            runCatching { IosOfflineStore.remove(id) }.onFailure {
+                com.simohypers.limusic.logger.Logger.e("Offline", "Failed transfer cleanup remains pending")
+            }
+        }
         tasks.remove(id)
         progress.remove(id)
         publish()
     }
-    override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) = state {
-        if (didCompleteWithError == null) return@state
-        val id = task.taskDescription ?: return@state
-        if (tasks[id] != task) return@state
+    override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) = nativeEvent {
+        if (didCompleteWithError == null) return@nativeEvent
+        val id = task.taskDescription ?: return@nativeEvent
+        if (tasks[id] != task) return@nativeEvent
         failed++
         tasks.remove(id)
         progress.remove(id)

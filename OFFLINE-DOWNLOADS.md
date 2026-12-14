@@ -2,7 +2,8 @@
 
 Draft PR #5, feature/offline-downloads, based on the unchanged baseline e8e0c5b.
 Downloads and storageStats flags remain FALSE. No native build, device acceptance,
-or complete offline feature is claimed. No PR was merged and no CI job cancelled.
+or complete offline feature is claimed. No PR was merged and no CI job cancelled. Exactly one baseline probe is isolated
+on ci/recover-baseline; no feature macOS jobs were dispatched.
 
 ## Threading and recovery changes
 
@@ -66,8 +67,9 @@ existing provider order/cache. Cached lyrics/word timestamps/offsets remain in R
 its existing cleanup query already protects downloaded songs. User annotations are
 not re-pinned or rewritten. Public ytimg/ggpht/googleusercontent thumbnails may be
 retained separately through NSURLSession, without credentials/headers, under a timeout.
-The iOS Coil mapper uses an in-memory URL -> local file lookup, with no rendering-time
-file I/O or database thumbnail rewriting. Unknown hosts are skipped; optional failures
+The iOS Coil interceptor awaits an I/O-worker URL -> local file lookup, including
+initial index loading, avoiding a cold-start race without main-thread file I/O or
+database thumbnail rewriting. The Interceptor API was checked against Coil 3.6.3 source. Unknown hosts are skipped; optional failures
 never invalidate audio. Missing/failed metadata is retried on later app startup.
 This does not guarantee every song has artwork/lyrics available offline. Deletion
 cancels metadata work and verifies the audio receipt again before committing art.
