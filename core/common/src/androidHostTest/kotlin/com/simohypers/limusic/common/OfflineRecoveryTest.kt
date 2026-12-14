@@ -57,6 +57,13 @@ class OfflineRecoveryTest {
         assertEquals(listOf("first", "second"), completed)
         otherSession.drain().forEach { it() }
         assertEquals(listOf("first", "second", "other"), completed)
+
+        events.noteTaskEvent()
+        assertTrue(events.drain().isEmpty())
+        events.noteTaskEvent()
+        assertTrue(events.register { completed += "fresh" }.isEmpty())
+        events.drain().forEach { it() }
+        assertEquals(listOf("first", "second", "other", "fresh"), completed)
     }
 
     @Test fun restorationBarrierAndDuplicateResolution() {

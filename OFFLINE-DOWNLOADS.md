@@ -12,7 +12,6 @@ validation (AVAsset, exact size, streaming SHA-256, atomic file/receipt promotio
 runs on that queue. Download handler, Room reconciliation, cache queries and optional
 metadata use Dispatchers.IO. Store and transport use separate recursive locks with
 one-way ownership (transport -> store); player I/O never takes the transport lock.
-UIApplication completion registration is dispatched off main before taking locks.
 Progress events update StateFlow only; they do not rescan/hash the library or write
 Room on every received buffer. Native threading still requires runtime verification.
 

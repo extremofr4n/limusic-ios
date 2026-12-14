@@ -44,7 +44,11 @@ class OfflineBackgroundEvents {
     private var taskEvents = false
     private var drainWaitingForRegistration = false
 
-    fun noteTaskEvent() { taskEvents = true }
+    fun noteTaskEvent() {
+        // A new delegate batch supersedes an unclaimed drain from a previous batch.
+        drainWaitingForRegistration = false
+        taskEvents = true
+    }
 
     fun register(callback: () -> Unit): List<() -> Unit> {
         if (drainWaitingForRegistration) {
