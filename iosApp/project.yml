@@ -71,6 +71,17 @@ targets:
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
         APPLICATION_EXTENSION_API_ONLY: YES
+  LimusicWidgetTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: WidgetNativeTests
+    dependencies:
+      - target: Limusic
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
 schemes:
   Limusic:
     build:
@@ -80,3 +91,5 @@ schemes:
       config: Debug
     archive:
       config: Release
+    test:
+      targets: [LimusicWidgetTests]

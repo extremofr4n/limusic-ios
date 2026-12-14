@@ -57,3 +57,9 @@ and Swift generated bridge signatures have not been compiled. iOS 16 uses only a
 links; no iOS 17 interactive controls were added. Entitlements require signed-device validation.
 
 The rapid-update fixture now exercises the same latest-value mailbox as the publisher, rather than a second coalescing implementation. API/type review uses explicit CGFloat sizes/quality. Foundation fixtures remain unexecuted without Swift.
+
+Native LimusicWidgetTests adds a real UIKit image resize/byte-limit fixture and invalid-image
+case. XcodeGen's Limusic scheme lists it under test, not the production source membership.
+It has not executed here. Foundation checks require WidgetReloadGate.swift as well as
+WidgetSnapshot.swift; current CI command includes both. Linux plist inspection verified the
+matching App Groups and WidgetKit extension point; that is not provisioning or XcodeGen proof.

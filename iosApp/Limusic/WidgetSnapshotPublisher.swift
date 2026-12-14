@@ -68,7 +68,7 @@ final class WidgetSnapshotPublisher: NSObject, NowPlayingWidgetObserver {
         requestReload(now: now)
     }
 
-    private func thumbnail(_ image: UIImage) -> Data? {
+    func thumbnail(_ image: UIImage) -> Data? {
         let width = image.size.width
         let height = image.size.height
         guard width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
