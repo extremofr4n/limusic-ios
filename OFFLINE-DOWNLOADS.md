@@ -69,7 +69,8 @@ not re-pinned or rewritten. Public ytimg/ggpht/googleusercontent thumbnails may 
 retained separately through NSURLSession, without credentials/headers, under a timeout.
 The iOS Coil interceptor awaits an I/O-worker URL -> local file lookup, including
 initial index loading, avoiding a cold-start race without main-thread file I/O or
-database thumbnail rewriting. The Interceptor API was checked against Coil 3.6.3 source. Unknown hosts are skipped; optional failures
+database thumbnail rewriting. Caller cache keys are preserved, and failed local decoding
+falls back to the original request. The APIs were checked against Coil 3.6.3 source. Unknown hosts are skipped; optional failures
 never invalidate audio. Missing/failed metadata is retried on later app startup.
 This does not guarantee every song has artwork/lyrics available offline. Deletion
 cancels metadata work and verifies the audio receipt again before committing art.

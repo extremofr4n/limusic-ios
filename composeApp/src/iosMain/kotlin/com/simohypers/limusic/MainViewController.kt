@@ -177,7 +177,11 @@ private fun imageLoader(context: PlatformContext): ImageLoader =
                     val original = chain.request.data as? String ?: return chain.proceed()
                     val local = com.simohypers.limusic.data.mediaservice.retainedOfflineArtwork(original)
                         ?: return chain.proceed()
-                    return chain.withRequest(chain.request.newBuilder().data(local).build()).proceed()
+                    val request = chain.request.newBuilder().data(local)
+                        .memoryCacheKey(chain.request.memoryCacheKey ?: original).build()
+                    val retained = chain.withRequest(request).proceed()
+                    // A missing/unsupported/corrupt optional image must not break online artwork.
+                    return if (retained is coil3.request.ErrorResult) chain.proceed() else retained
                 }
             })
             add(KtorNetworkFetcherFactory(httpClient = { platformHttpClient() }))
