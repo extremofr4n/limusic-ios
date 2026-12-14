@@ -27,7 +27,8 @@ to the shared container.
 From the repository root, the Foundation-only fixture can be run with Swift:
 
 ```sh
-swiftc iosApp/SharedWidget/WidgetSnapshot.swift iosApp/WidgetTests/WidgetSnapshotChecks.swift \
+swiftc iosApp/SharedWidget/WidgetSnapshot.swift iosApp/SharedWidget/WidgetReloadGate.swift \
+  iosApp/WidgetTests/WidgetSnapshotChecks.swift \
   -o /tmp/limusic-widget-checks
 /tmp/limusic-widget-checks
 ```
@@ -63,3 +64,18 @@ case. XcodeGen's Limusic scheme lists it under test, not the production source m
 It has not executed here. Foundation checks require WidgetReloadGate.swift as well as
 WidgetSnapshot.swift; current CI command includes both. Linux plist inspection verified the
 matching App Groups and WidgetKit extension point; that is not provisioning or XcodeGen proof.
+
+To execute the UIKit fixture on an available simulator (after installing XcodeGen,
+JDK 21, the Android SDK and Kotlin dependencies), generate the project and run:
+
+```sh
+(cd iosApp && xcodegen generate)
+xcodebuild -project iosApp/Limusic.xcodeproj -scheme Limusic \
+  -configuration Debug -destination 'platform=iOS Simulator,id=<available-UDID>' \
+  CODE_SIGNING_ALLOWED=NO test
+```
+
+Select a real available UDID using `xcrun simctl list devices available`. This command
+has NOT been run here; it builds the Kotlin simulator framework and hosted app as
+well as executing the UIKit test. The dispatch-only IPA workflow runs the Foundation
+fixture, not this simulator test. Do not equate packaging with test execution.
