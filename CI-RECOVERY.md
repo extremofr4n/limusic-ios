@@ -67,7 +67,11 @@ claimed. Local lint passing was never evidence that event policy permitted execu
 
 Exactly ONE baseline probe was dispatched after listing active runs and finding none:
 https://github.com/extremofr4n/limusic-ios/actions/runs/49362600203 (768c1ce).
-It has not executed a build step at the last inspection. No duplicate probe, rerun,
+It completed as workflow failure after 15 minutes; the job was cancelled by the
+hosted allocation failure, runner_id 0, runner name empty and steps []. Check annotation:
+“The job was not acquired by Runner of type hosted even after multiple attempts”, plus
+an ARM64 capacity-constraint notice. No checkout or compiler step ran. This was not a
+manual cancellation or a concurrency replacement. No duplicate probe, rerun,
 feature macOS build or manual cancellation was launched.
 
 Executed local gate checks after the policy change: actionlint passes all five workflows;
@@ -75,3 +79,9 @@ node scripts/test-pr-gate.mjs passes seven fixtures exercising the actual inline
 (accepted/priority/missing/untriaged issue, size threshold, open-PR limit) with no write
 APIs available in the mock. The initial fixture lacked the mocked PR author field and
 was corrected; no production validation was disabled.
+
+Final state: all PRs #1 through #6 are draft. The AirPlay/Japanese/offline feature
+branches also use independent, non-cancelling attempt groups; their tests remain
+intact and no feature macOS jobs were dispatched. Baseline e8e0c5b is unchanged.
+PR #5 common policy suite passed 5 tests (no failures/errors/skips); native tests and
+Apple/device acceptance remain blocked. No baseline/native/IPA success is claimed.
