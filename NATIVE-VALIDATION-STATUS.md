@@ -19,11 +19,19 @@ recorded in [the machine-readable record](ci/apple/evidence/baseline-39ecff6.jso
 | Tools/runtime | Xcode 26.0.1; iPhone 16e simulator; iOS 26.0 |
 | Android SDK installation | Not required |
 
+The owner subsequently signed and sideloaded the baseline IPA from Linux and passed
+manual acceptance on **iPhone 17 Pro Max, iOS 27**: sign-in/library loading, search,
+playback, skip/pause/resume, locked-screen playback, lock-screen media controls,
+background playback, playlists/favourites and closing/reopening the application.
+This is owner-reported physical validation of that baseline/device. Exact iOS minor/
+build and signing method were not supplied; no claim of iOS16 hardware coverage.
+
 The build URL/ID, exact artifact bytes and SHA-256 were not supplied. Do not invent
 those identifiers or a public download link. Keep the original test/manifest/IPA
 artifacts because provider retention is finite. This establishes a native **baseline**,
-not physical iPhone compatibility, an iOS 16 runtime pass, a signed install, Release
-validation or acceptance of any feature PR. Prior GitHub allocation failures remain
+not compatibility across all iPhones, an iOS 16 runtime pass, Release validation
+or acceptance of any feature PR. The separate owner-reported signed/device result
+is scoped to the device/checks listed above. Prior GitHub allocation failures remain
 infrastructure evidence, not compiler failures or evidence against this Codemagic run.
 
 ## Prepared feature stages — NOT executed or authorized to launch
@@ -54,8 +62,17 @@ packaging still occurs only after its tests pass. Device app linking must pass b
 feature acceptance even if the first simulator-only run succeeds. No signing keys,
 App Store credentials, capability flags or settings changes are introduced.
 
-**Recommended next build:** request approval for **one airplay-native run**, from
-this updated ci/native-validation branch. Do not re-run baseline merely to warm caches.
+**Recommended next build:** request approval for **one airplay-romaji-native run**,
+from this updated ci/native-validation branch. It allocates one M2, prepares native
+tools once, then validates separate AirPlay and romaji checkouts serially, without
+combining feature code. Each has its own XML/xcresult/logs/manifest directory.
+batch-status.json records passed/failed/not_run and elapsed time per stage. Fail fast:
+if AirPlay fails, romaji stays not_run; failure is never masked. No IPA packaging in
+this batch. Common tests run for each source; no cached test result is reused.
+The 90-minute cap is retained; combined native duration is not yet measured. If it
+cannot fit, use the individual workflows after approval, benefiting from warmed
+dependency downloads. Offline/widgets remain separate initially because of lifecycle/
+entitlement risks. Do not re-run baseline merely to warm caches.
 Do not launch another provider or parallel stage. Then inspect exact source/pipeline,
 native XML/xcresult and failures before approving the next stage. Japanese can be
 validated independently; the above order keeps route and offline/widget dependencies
@@ -80,9 +97,8 @@ run to populate caches. Avoid artifact re-packaging until a device IPA is needed
 ## Physical acceptance and integration sequence
 
 1. Review baseline/CI proposals (#2/#9, with #6's read-only gate policy kept intact).
-   Current evidence supports compile/test/unsigned packaging only. The original UI,
-   account/library/streaming, background audio and remote controls still need a signed
-   iOS 16/current-device smoke test. No PR is merged by this plan.
+   Current evidence supports compile/test/unsigned packaging only. The owner has passed the original UI/account/library/streaming/background/remote
+   baseline checks on iPhone17 ProMax/iOS27. Physical iOS16 coverage still remains. No PR is merged by this plan.
 2. Validate each feature independently at the pinned commits above, then resolve
    compiler/test failures on its own branch and update its pin only after review.
    Re-run Android regressions separately where appropriate; no-Android native CI
@@ -117,3 +133,15 @@ run to populate caches. Avoid artifact re-packaging until a device IPA is needed
 
 All PRs remain draft. No new native/provider build, merge, signing, release, security
 change or production crossfade/EQ integration is authorized by this preparation.
+
+## Checks executed for the prepared revision
+
+42 deterministic Linux tests passed: API guard/evidence/preparation tests plus stage
+pin/suite/overlay and serial-batch isolation/fail-fast fixtures. Bash/Python syntax,
+actionlint (without shellcheck/pyflakes), YAML merge/manual/cache/secure-group/result
+path policy assertions and whitespace checks passed. The initial static YAML policy
+check used BaseLoader, which does not resolve merge keys; it was corrected to the
+merge-aware safe loader and passed. Native staged tests, new Swift fixtures, caching,
+batch duration and standalone crossfade XCTest have NOT executed. No build or PR
+merge was launched; successful baseline/device results above come from the owner's
+reports and independent artifact review, not a rerun during this preparation.

@@ -3,8 +3,8 @@
 **Baseline now succeeded:** see [native validation status](NATIVE-VALIDATION-STATUS.md).
 The owner confirms independent review of Codemagic build #3 artifacts: source e8e0c5b,
 pipeline 39ecff6, seven Kotlin and two hosted Swift tests passed with no failures/skips,
-ARM64 iPhone build and 42.48 MB unsigned IPA. No physical-device/feature acceptance
-is implied. The prepared feature stages/caches require separate approval and native
+ARM64 iPhone build and 42.48 MB unsigned IPA. The owner also passed signed/sideloaded baseline checks on iPhone17 Pro Max/iOS27;
+no iOS16-device or feature acceptance is implied. The prepared feature stages/caches require separate approval and native
 execution. Earlier failed/unrun observations below are historical records.
 
 **Latest SDK fix:** [SDK availability and iOS-only validation](ci/apple/SDK-AVAILABILITY.md).

@@ -55,7 +55,9 @@ class NativeStageTests(unittest.TestCase):
         data = json.loads((n.ROOT / 'evidence/baseline-39ecff6.json').read_text())
         self.assertEqual(data['pipeline_sha'], '39ecff638c761f34c6b192dce58f895c67cff22b')
         self.assertEqual(data['kotlin_simulator_tests']['passed'], 7)
-        self.assertFalse(data['physical_device_validated'])
+        self.assertTrue(data['physical_device_validated'])
+        self.assertEqual(data['physical_device_validation']['device'], 'iPhone 17 Pro Max')
+        self.assertFalse(data['physical_device_validation']['ios16_device_validated'])
         self.assertFalse(data['feature_prs_validated'])
         self.assertIsNone(data['artifact']['sha256'])
 

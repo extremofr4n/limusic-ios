@@ -86,3 +86,35 @@ workflows:
         <<: *native-vars
         LIMUSIC_NATIVE_STAGE: widgets
         LIMUSIC_PACKAGE_IPA: "false"
+
+  airplay-romaji-native:
+    <<: *native-validation
+    name: Limusic serial AirPlay + romaji validation (approval required)
+    environment:
+      <<: *native-environment
+      vars:
+        <<: *native-vars
+        LIMUSIC_PACKAGE_IPA: "false"
+    scripts:
+      - name: Refuse duplicate GitHub Apple attempts
+        script: python3 ci/apple/validation.py no-active extremofr4n/limusic-ios
+      - name: Prepare native tools once
+        script: bash ci/apple/prepare-tools.sh
+      - name: Validate separate pinned features with individual results
+        script: python3 ci/apple/run_batch.py "$CM_BUILD_DIR"
+    artifacts:
+      - /tmp/limusic-native-artifacts/batch-status.json
+      - /tmp/limusic-native-artifacts/airplay/*.txt
+      - /tmp/limusic-native-artifacts/airplay/*.log
+      - /tmp/limusic-native-artifacts/airplay/*.json
+      - /tmp/limusic-native-artifacts/airplay/NativeTests.xcresult
+      - /tmp/limusic-native-artifacts/airplay/kotlin-test-results/**
+      - /tmp/limusic-native-artifacts/airplay/feature-test-results/**
+      - /tmp/limusic-native-artifacts/romaji/*.txt
+      - /tmp/limusic-native-artifacts/romaji/*.log
+      - /tmp/limusic-native-artifacts/romaji/*.json
+      - /tmp/limusic-native-artifacts/romaji/NativeTests.xcresult
+      - /tmp/limusic-native-artifacts/romaji/kotlin-test-results/**
+      - /tmp/limusic-native-artifacts/romaji/feature-test-results/**
+      - native-airplay/core/common/build/test-results/iosSimulatorArm64Test/**
+      - native-romaji/core/common/build/test-results/iosSimulatorArm64Test/**
