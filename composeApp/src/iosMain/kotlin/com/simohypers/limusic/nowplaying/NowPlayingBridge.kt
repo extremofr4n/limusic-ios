@@ -53,7 +53,17 @@ import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillResignActiveNotification
+import platform.UIKit.UIImage
 import kotlin.math.roundToLong
+
+/** Swift receives display metadata from the same authority as the lock screen. */
+interface NowPlayingWidgetObserver {
+    fun update(title: String?, artist: String?, artwork: UIImage?)
+}
+
+fun setNowPlayingWidgetObserver(observer: NowPlayingWidgetObserver) {
+    NowPlayingBridge.setWidgetObserver(observer)
+}
 
 /**
  * Feeds iOS's now-playing panel (lock screen, Control Center, AirPods, CarPlay) from the shared
@@ -83,7 +93,14 @@ internal object NowPlayingBridge {
 
     private var artworkUrl: String? = null
     private var artwork: MPMediaItemArtwork? = null
+    private var widgetImage: UIImage? = null
+    private var widgetObserver: NowPlayingWidgetObserver? = null
     private var resumeAfterInterruption = false
+
+    fun setWidgetObserver(observer: NowPlayingWidgetObserver) {
+        widgetObserver = observer
+        handler?.let(::publish)
+    }
 
     fun start() {
         if (started) return
@@ -127,6 +144,7 @@ internal object NowPlayingBridge {
         val item = state.mediaItem
         val center = MPNowPlayingInfoCenter.defaultCenter()
         if (item.mediaId.isEmpty()) {
+            widgetObserver?.update(null, null, null)
             center.nowPlayingInfo = null
             center.playbackState = MPNowPlayingPlaybackStatePaused
             return
@@ -134,7 +152,11 @@ internal object NowPlayingBridge {
 
         val song = state.songEntity
         val track = state.track
-        val title = song?.title ?: track?.title ?: item.metadata.title ?: return
+        val title = song?.title ?: track?.title ?: item.metadata.title
+        if (title == null) {
+            widgetObserver?.update(null, null, null)
+            return
+        }
         val artist =
             song?.artistName?.joinToString(", ")
                 ?: track?.artists?.mapNotNull { it.name }?.joinToString(", ")
@@ -152,6 +174,7 @@ internal object NowPlayingBridge {
         val queueIndex = h.currentSongIndex.value
 
         refreshArtwork(h, song?.thumbnails ?: track?.thumbnails?.lastOrNull()?.url ?: item.metadata.artworkUri)
+        widgetObserver?.update(title, artist, widgetImage)
 
         val info: MutableMap<Any?, Any> =
             mutableMapOf(
@@ -180,6 +203,7 @@ internal object NowPlayingBridge {
         if (normalized == artworkUrl) return
         artworkUrl = normalized
         artwork = null
+        widgetImage = null
         if (normalized == null) return
         scope.launch {
             // Ktor rather than NSData's loader: the pinned client already has the cookies and the
@@ -195,6 +219,7 @@ internal object NowPlayingBridge {
                 return@launch
             }
             artwork = MPMediaItemArtwork(CGSizeMake(ARTWORK_POINTS, ARTWORK_POINTS)) { _ -> image }
+            widgetImage = image
             publish(h)
         }
     }
