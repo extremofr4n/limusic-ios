@@ -1,100 +1,96 @@
 name: iOS foundation
 
-# Manual Apple compile gate. Normal mode retains device/simulator compilation;
-# baseline_probe performs one device compile to distinguish allocation from compiler failures.
-# Neither mode is an IPA/device acceptance result.
-
+# Proposal only. Manual, pinned baseline first; widgets are a separate later validation.
 on:
   workflow_dispatch:
     inputs:
-      baseline_probe:
-        description: Compile one baseline device target to separate allocation from compiler failures
+      stage:
+        description: Validate baseline first; widgets only after baseline passes
+        type: choice
+        options: [baseline, airplay, romaji, offline, widgets]
+        default: baseline
+      package_ipa:
+        description: Build an unsigned Debug IPA only after all native tests pass
         type: boolean
         default: false
 
 permissions:
   contents: read
+  actions: read
 
+# Serialize attempts; never cancel an existing run. Preflight also checks other branches/workflows.
 concurrency:
-  group: ios-foundation-${{ github.ref }}-${{ github.run_id }}
+  group: limusic-native-validation
   cancel-in-progress: false
 
 jobs:
-  compile-apple:
-    runs-on: macos-15
-    timeout-minutes: 45
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      source: ${{ steps.source.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Refuse duplicate Apple attempts
+        env:
+          REPOSITORY: ${{ github.repository }}
+          CURRENT_RUN: ${{ github.run_id }}
+          LIMUSIC_GITHUB_READ_TOKEN: ${{ github.token }}
+        run: python3 ci/apple/validation.py no-active "$REPOSITORY" --current-id "$CURRENT_RUN"
+      - name: Select immutable reviewed source
+        id: source
+        env:
+          STAGE: ${{ inputs.stage }}
+        run: echo "sha=$(python3 ci/apple/validation.py source "$STAGE")" >> "$GITHUB_OUTPUT"
 
+  native-validation:
+    needs: preflight
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+      LIMUSIC_NATIVE_OUTPUT: ${{ github.workspace }}/native-artifacts
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.source }}
+          path: native-source
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
-
-      # The Android KMP plugin configures every module, iOS targets included, and wants an SDK
-      # path even when only an Apple task runs. macOS runners ship the SDK.
-      - name: Point Gradle at the runner's Android SDK
-        run: echo "sdk.dir=$ANDROID_HOME" >> local.properties
-
-      - name: Report allocated machine and toolchain
-        run: |
-          uname -m
-          xcodebuild -version
-          java -version
-
-      - name: Minimal baseline device compile
-        if: inputs.baseline_probe
-        run: |
-          ./gradlew --no-daemon --max-workers=2 \
-            -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseParallelGC" \
-            :composeApp:compileKotlinIosArm64
-
-      - name: Compile the shared foundation for iOS
-        if: ${{ !inputs.baseline_probe }}
-        run: |
-          ./gradlew --no-daemon \
-            -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
-            :common:compileKotlinIosArm64 \
-            :common:compileKotlinIosSimulatorArm64 \
-            :domain:compileKotlinIosArm64 \
-            :domain:compileKotlinIosSimulatorArm64 \
-            :ktorExt:compileKotlinIosArm64 \
-            :ktorExt:compileKotlinIosSimulatorArm64 \
-            :lastfm:compileKotlinIosArm64 \
-            :lastfm:compileKotlinIosSimulatorArm64 \
-            :listenTogether:compileKotlinIosArm64 \
-            :listenTogether:compileKotlinIosSimulatorArm64 \
-            :lyricsService:compileKotlinIosArm64 \
-            :lyricsService:compileKotlinIosSimulatorArm64 \
-            :kotlinYtmusicScraper:compileKotlinIosArm64 \
-            :kotlinYtmusicScraper:compileKotlinIosSimulatorArm64 \
-            :autoEqService:compileKotlinIosArm64 \
-            :autoEqService:compileKotlinIosSimulatorArm64 \
-            :discord:compileKotlinIosArm64 \
-            :discord:compileKotlinIosSimulatorArm64 \
-            :data:compileKotlinIosArm64 \
-            :data:compileKotlinIosSimulatorArm64
-
-      - name: Compile composeApp for iOS
-        if: ${{ !inputs.baseline_probe }}
-        run: |
-          ./gradlew --no-daemon \
-            -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
-            :composeApp:compileKotlinIosArm64 \
-            :composeApp:compileKotlinIosSimulatorArm64
-
-      # Keep the phase-0 verdict visible even when the log scrolls.
-      - name: Summary
+      - name: Prepare required tools
+        run: bash ci/apple/prepare-tools.sh
+      - name: Recheck before compiling
+        env:
+          REPOSITORY: ${{ github.repository }}
+          CURRENT_RUN: ${{ github.run_id }}
+          LIMUSIC_GITHUB_READ_TOKEN: ${{ github.token }}
+        run: python3 ci/apple/validation.py no-active "$REPOSITORY" --current-id "$CURRENT_RUN"
+      - name: Compile Kotlin, run native tests, then optionally build IPA
+        env:
+          STAGE: ${{ inputs.stage }}
+          PACKAGE_IPA: ${{ inputs.package_ipa }}
+        run: bash ci/apple/validate.sh "$GITHUB_WORKSPACE/native-source" "$STAGE" "$PACKAGE_IPA"
+      - name: Retain diagnostics and actual test results
         if: always()
-        run: |
-          {
-            echo "### iOS foundation"
-            echo ""
-            if [ "${{ job.status }}" = "success" ]; then
-              echo "Selected baseline probe/full compile completed; inspect executed steps for coverage."
-            else
-              echo "Compilation failed — see the step log for the first unresolved actual or JVM-only API."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ inputs.stage }}-${{ needs.preflight.outputs.source }}-${{ github.run_id }}
+          retention-days: 7
+          path: |
+            native-artifacts/*.txt
+            native-artifacts/*.log
+            native-artifacts/*.json
+            native-artifacts/*.ipa
+            native-artifacts/NativeTests.xcresult
+            native-artifacts/kotlin-test-results
+            native-artifacts/feature-test-results
+            native-source/core/common/build/test-results/iosSimulatorArm64Test
