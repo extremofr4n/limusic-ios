@@ -397,9 +397,9 @@ internal class AvPlayerMediaPlayer(
             toleranceBefore = CMTimeMakeWithSeconds(0.0, 600),
             toleranceAfter = CMTimeMakeWithSeconds(0.0, 600),
         )
-        pendingPositionMs = positionMs
-        lastKnownPositionMs = positionMs
-        notifySeeked(positionMs)
+        pendingPositionMs = target
+        lastKnownPositionMs = target
+        notifySeeked(target)
     }
 
     override fun seekTo(
@@ -798,7 +798,7 @@ internal class AvPlayerMediaPlayer(
         items.getOrNull(index)?.let { QueueSlot(index, it.mediaId, it.uri) }
 
     private fun nextSlots(): List<QueueSlot> {
-        if (repeatMode == PlayerConstants.REPEAT_MODE_ONE || index !in items.indices) return emptyList()
+        if (index !in items.indices) return emptyList()
         return (1..minOf(2, items.lastIndex)).mapNotNull { distance ->
             val target = index + distance
             val wrapped = if (repeatMode == PlayerConstants.REPEAT_MODE_ALL) target % items.size else target
@@ -973,7 +973,8 @@ internal class AvPlayerMediaPlayer(
         val current = currentMediaItem ?: return false
         val currentStream = activeStream ?: return false
         val sameAlbum = current.mediaId in albumTrackIds && deck.slot.mediaId in albumTrackIds
-        return fadeEnabled && !crossfadeSuppressed && canPrepare(current, currentStream) &&
+        return fadeEnabled && repeatMode != PlayerConstants.REPEAT_MODE_ONE &&
+            !crossfadeSuppressed && canPrepare(current, currentStream) &&
             !(skipAlbumFade && sameAlbum) && nextSlots().firstOrNull() == deck.slot
     }
 
@@ -1574,10 +1575,9 @@ internal class AvPlayerMediaPlayer(
         }
 
         val state =
-            when (item.status) {
-                AVPlayerItemStatusReadyToPlay -> PlayerConstants.STATE_READY
-                else -> PlayerConstants.STATE_BUFFERING
-            }
+            if (item.status == AVPlayerItemStatusReadyToPlay &&
+                (!_playWhenReady || itemHasPlayed || playing)
+            ) PlayerConstants.STATE_READY else PlayerConstants.STATE_BUFFERING
         setState(state)
         notifyIsPlaying(playing)
         notifyLoading(_playWhenReady && state == PlayerConstants.STATE_BUFFERING)
@@ -1687,6 +1687,7 @@ internal class AvPlayerMediaPlayer(
     }
 
     private fun invalidateCurrentFormat() {
+        invalidateWarmup()
         val key = formatCacheKey(currentMediaItem) ?: return
         scope.launch { runCatching { streamRepository.invalidateFormat(key) } }
     }
