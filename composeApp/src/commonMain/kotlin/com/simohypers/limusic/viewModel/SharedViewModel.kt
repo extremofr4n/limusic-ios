@@ -1,5 +1,7 @@
 package com.simohypers.limusic.viewModel
 
+import com.simohypers.limusic.expect.PLAYER_HAPTICS_KEY
+import com.simohypers.limusic.expect.playControlHaptic
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
@@ -1076,10 +1078,24 @@ class SharedViewModel(
         }
     }
 
+    val playerHaptics = dataStoreManager.getString(PLAYER_HAPTICS_KEY).map { it != "false" }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    fun setPlayerHaptics(enabled: Boolean) {
+        viewModelScope.launch { dataStoreManager.putString(PLAYER_HAPTICS_KEY, enabled.toString()) }
+    }
+
     fun onUIEvent(uiEvent: UIEvent) =
         viewModelScope.launch {
             // Who asked, for the App log's playback timeline (a slider drag would flood it).
             if (uiEvent !is UIEvent.UpdateVolume) Logger.i("Playback", "$uiEvent from the app")
+            if (playerHaptics.value) {
+                when (uiEvent) {
+                    UIEvent.PlayPause, UIEvent.ToggleLike -> playControlHaptic(selection = false)
+                    UIEvent.Next, UIEvent.Previous, UIEvent.SkipToPrevious -> playControlHaptic(selection = true)
+                    else -> Unit
+                }
+            }
             when (uiEvent) {
                 UIEvent.Backward -> {
                     mediaPlayerHandler.onPlayerEvent(

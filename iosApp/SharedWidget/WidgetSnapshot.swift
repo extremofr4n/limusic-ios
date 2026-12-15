@@ -3,6 +3,7 @@ import Foundation
 struct WidgetSnapshot: Codable {
     static let group = "group.com.simohypers.limusic"
     static let kind = "LimusicNowPlaying"
+    static let accessoryKind = "LimusicLockScreenNowPlaying"
     static let openURL = URL(string: "limusic://widget")!
     static let directory = "NowPlayingWidget"
     static let filename = "widget-now-playing.json"

@@ -2,7 +2,7 @@ import AppIntents
 import Foundation
 import SwiftUI
 
-@available(iOS 17.0, *)
+@available(iOS 16.0, *)
 enum PlaybackCommand: String, AppEnum {
     case play, pause, next, previous
 
@@ -30,7 +30,7 @@ enum PlaybackCommand: String, AppEnum {
     }
 }
 
-@available(iOS 17.0, *)
+@available(iOS 16.0, *)
 @MainActor enum PlaybackIntentRouter {
     static var perform: ((String) -> Bool)?
 }

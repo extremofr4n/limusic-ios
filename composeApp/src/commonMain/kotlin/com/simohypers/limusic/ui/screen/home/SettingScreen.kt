@@ -1,5 +1,6 @@
 package com.simohypers.limusic.ui.screen.home
 
+import limusic.composeapp.generated.resources.player_control_haptics
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
@@ -981,6 +982,13 @@ fun SettingScreen(
                     SettingsSection.APPEARANCE -> {
                         AppearanceSettings(sharedViewModel, navController)
                         SettingGroup(title = stringResource(Res.string.appearance_player)) {
+                            if (getPlatform() == Platform.iOS) {
+                                val haptics by sharedViewModel.playerHaptics.collectAsStateWithLifecycle()
+                                SettingItem(
+                                    title = stringResource(Res.string.player_control_haptics),
+                                    switch = haptics to sharedViewModel::setPlayerHaptics,
+                                )
+                            }
                             PlayerStylePicker(nowPlayingStyle, onStyle = sharedViewModel::setNowPlayingStyle)
                             SettingItem(
                                 title = stringResource(Res.string.flat_progress_bar),

@@ -46,10 +46,8 @@ struct ComposeRoot: UIViewControllerRepresentable {
         _ = PlaybackReachability.shared
         // Must run before Kotlin builds the playback backend: the equalizer renderer is installed
         // once, and every AVPlayerItem the player creates afterwards asks for its curve.
-        if #available(iOS 17.0, *) {
-            PlaybackIntentRouter.perform = { action in
-                NowPlayingBridgeKt.performNowPlayingCommand(command: action)
-            }
+        PlaybackIntentRouter.perform = { action in
+            NowPlayingBridgeKt.performNowPlayingCommand(command: action)
         }
         if #available(iOS 18.0, *) {
             NativeLyricsTranslationKt.installLyricsTranslator(host: OnDeviceLyricsTranslator.shared)

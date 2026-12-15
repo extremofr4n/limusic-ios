@@ -127,14 +127,19 @@ final class WidgetSnapshotPublisher: NSObject, NowPlayingWidgetObserver {
         return nil
     }
 
+    private static func reloadNowPlayingWidgets() {
+        WidgetCenter.shared.reloadTimelines(ofKind: WidgetSnapshot.kind)
+        WidgetCenter.shared.reloadTimelines(ofKind: WidgetSnapshot.accessoryKind)
+    }
+
     private func requestReload(now: Date) {
         guard let delay = reloadGate.request(at: now) else { return }
         if delay == 0 {
-            WidgetCenter.shared.reloadTimelines(ofKind: WidgetSnapshot.kind)
+            Self.reloadNowPlayingWidgets()
         } else {
             worker.asyncAfter(deadline: .now() + delay) {
                 if self.reloadGate.fire(at: Date()) {
-                    WidgetCenter.shared.reloadTimelines(ofKind: WidgetSnapshot.kind)
+                    Self.reloadNowPlayingWidgets()
                 }
             }
         }
