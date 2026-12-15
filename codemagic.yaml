@@ -1,0 +1,69 @@
+# Manual workflows. No signing, publishing or automatic builds.
+workflows:
+  integrated-native:
+    name: LiMusic full integrated native validation
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    environment: &native_environment
+      groups:
+        - limusic_ci_readonly
+      xcode: "26.0"
+      java: 21
+      vars:
+        LIMUSIC_NATIVE_OUTPUT: /tmp/limusic-integrated-artifacts
+    cache: &native_cache
+      cache_paths:
+        - ~/.gradle/wrapper/dists
+        - ~/.gradle/caches/modules-2
+        - ~/.konan/dependencies
+        - ~/.konan/kotlin-native-prebuilt-macos-aarch64-2.4.20
+    scripts:
+      - name: Test all integrated features then package one IPA
+        script: bash ci/apple/validate_integrated.sh "$CM_BUILD_DIR"
+    artifacts:
+      - /tmp/limusic-integrated-artifacts/*.txt
+      - /tmp/limusic-integrated-artifacts/*.json
+      - /tmp/limusic-integrated-artifacts/*.log
+      - /tmp/limusic-integrated-artifacts/*.tsv
+      - /tmp/limusic-integrated-artifacts/ipa/*
+      - /tmp/limusic-integrated-artifacts/common/**
+      - /tmp/limusic-integrated-artifacts/airplay/**
+      - /tmp/limusic-integrated-artifacts/romaji/**
+      - /tmp/limusic-integrated-artifacts/offline/**
+      - /tmp/limusic-integrated-artifacts/swift-features/**
+      - /tmp/limusic-integrated-artifacts/audio-preflight/**
+      - core/common/build/test-results/iosSimulatorArm64Test/**
+      - core/domain/build/test-results/iosSimulatorArm64Test/**
+      - core/service/lyricsService/build/test-results/iosSimulatorArm64Test/**
+      - core/data/build/test-results/iosSimulatorArm64Test/**
+      - composeApp/build/test-results/iosSimulatorArm64Test/**
+
+  integrated-development-unverified:
+    name: LiMusic UNVERIFIED unsigned development IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    environment:
+      <<: *native_environment
+      vars:
+        LIMUSIC_NATIVE_OUTPUT: /tmp/limusic-development-artifacts
+    cache: *native_cache
+    scripts:
+      - name: Test non-rendering features and package an UNVERIFIED unsigned IPA
+        script: bash ci/apple/validate_integrated.sh "$CM_BUILD_DIR" development
+    artifacts:
+      - /tmp/limusic-development-artifacts/*.txt
+      - /tmp/limusic-development-artifacts/*.json
+      - /tmp/limusic-development-artifacts/*.log
+      - /tmp/limusic-development-artifacts/*.tsv
+      - /tmp/limusic-development-artifacts/ipa/*
+      - /tmp/limusic-development-artifacts/common/**
+      - /tmp/limusic-development-artifacts/airplay/**
+      - /tmp/limusic-development-artifacts/romaji/**
+      - /tmp/limusic-development-artifacts/offline/**
+      - /tmp/limusic-development-artifacts/swift-features/**
+      - /tmp/limusic-development-artifacts/audio-preflight/**
+      - core/common/build/test-results/iosSimulatorArm64Test/**
+      - core/domain/build/test-results/iosSimulatorArm64Test/**
+      - core/service/lyricsService/build/test-results/iosSimulatorArm64Test/**
+      - core/data/build/test-results/iosSimulatorArm64Test/**
+      - composeApp/build/test-results/iosSimulatorArm64Test/**

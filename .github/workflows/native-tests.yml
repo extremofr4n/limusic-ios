@@ -5,6 +5,8 @@ name: Native DSP tests
 # clipping rules. No macOS runner, no simulator, no signing.
 on:
   push:
+    # Integration candidates use the manually approved Codemagic workflows.
+    branches-ignore: [integration/upstream-next]
     paths:
       - "iosApp/Limusic/Audio/**"
       - "scripts/tests/**"

@@ -23,7 +23,9 @@ kotlin {
     // files (watchConnectivity, DownloadFolder) stay in androidMain and are wired by the Android
     // entry point. The iOS entry point supplies its own connectivity watcher.
     iosArm64()
-    iosSimulatorArm64()
+    iosSimulatorArm64 {
+        providers.gradleProperty("iosTestDeviceId").orNull?.let { testRuns["test"].deviceId = it }
+    }
 
     // Source set declarations.
     // Declaring a target automatically creates a source set with the same name. By default, the

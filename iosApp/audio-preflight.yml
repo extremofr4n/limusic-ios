@@ -1,0 +1,41 @@
+# Standalone by design: no application, WidgetKit or Kotlin dependencies.
+name: LimusicAudioPreflight
+options:
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+targets:
+  AudioPreflightHost:
+    type: application
+    platform: iOS
+    sources: [AudioPreflightHost]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.simohypers.limusic.audio-preflight
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        CODE_SIGNING_ALLOWED: NO
+        ENABLE_DEBUG_DYLIB: NO
+  AudioPreflightTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [AudioPreflightTests, AudioTestSupport]
+    dependencies:
+      - target: AudioPreflightHost
+      - sdk: MediaToolbox.framework
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+        CLANG_ENABLE_OBJC_ARC: YES
+        SWIFT_OBJC_BRIDGING_HEADER: AudioPreflightTests/AudioPreflightTap.h
+schemes:
+  AudioPreflight:
+    build:
+      targets:
+        AudioPreflightHost: all
+    test:
+      targets: [AudioPreflightTests]

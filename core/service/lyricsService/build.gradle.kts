@@ -22,7 +22,9 @@ kotlin {
     // PlatformRomanizer.ios.kt); Chinese is still "return null, leave the line alone". Neither
     // needs a bundled dictionary.
     iosArm64()
-    iosSimulatorArm64()
+    iosSimulatorArm64 {
+        providers.gradleProperty("iosTestDeviceId").orNull?.let { testRuns["test"].deviceId = it }
+    }
 
     // Source set declarations.
     // Declaring a target automatically creates a source set with the same name. By default, the

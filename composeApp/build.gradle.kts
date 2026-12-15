@@ -45,7 +45,10 @@ kotlin {
         }
     }
 
-    listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
+    val appleSimulator = iosSimulatorArm64 {
+        providers.gradleProperty("iosTestDeviceId").orNull?.let { testRuns["test"].deviceId = it }
+    }
+    listOf(iosArm64(), appleSimulator).forEach { target ->
         target.binaries.framework {
             baseName = "ComposeApp"
             isStatic = true
