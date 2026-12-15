@@ -165,6 +165,7 @@ run_logged 2700 "$output_dir/kotlin-native.log" ./gradlew \
     :composeApp:compileKotlinIosArm64 :composeApp:compileKotlinIosSimulatorArm64 \
     :common:iosSimulatorArm64Test \
     :domain:iosSimulatorArm64Test \
+    :lastfm:iosSimulatorArm64Test \
     :lyricsService:iosSimulatorArm64Test --tests '*JapaneseRomanizationTest*' --tests '*JapaneseNativeReadingTest*' \
     :data:iosSimulatorArm64Test --tests '*IosOffline*Test*' --tests '*IosRestoreInventoryTest*' \
     :composeApp:iosSimulatorArm64Test --tests '*AudioRoutePickerTest*' --tests '*LyricsTranslationTest*' --tests '*SpreadOverTest*' || kotlin_status=$?
@@ -232,7 +233,7 @@ if [ "$mode" = development ]; then
         printf 'status=UNVERIFIED\nsource=%s\nartifact=%s\n' "$source_sha" "$ipa_name"
         printf 'simulator_audio_preflight=%s\n' "$(cat "$probe/status.txt")"
         printf 'equalizer_rendering=not_run\ncrossfade_rendering=not_run\n'
-        printf 'non_rendering_native_tests=passed\nportable_dsp=passed\nphysical_iphone_acceptance=required\n'
+        printf 'non_rendering_native_tests=passed\nportable_dsp=passed\nphysical_iphone_acceptance=required\nphase_2_device_acceptance=unverified\n'
     } > "$publish/UNVERIFIED.txt"
 else
     printf 'Native integrated tests and packaging passed for %s\n' "$source_sha" > "$publish/SUCCESS.txt"

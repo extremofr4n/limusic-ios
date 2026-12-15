@@ -242,6 +242,9 @@ class IntegratedWorkflowTests(unittest.TestCase):
             manifest = (output / 'ipa/UNVERIFIED.txt').read_text()
             self.assertIn('simulator_audio_preflight=not_run', manifest)
             self.assertIn('equalizer_rendering=not_run\ncrossfade_rendering=not_run', manifest)
+            self.assertIn('phase_2_device_acceptance=unverified', manifest)
+        if succeeds:
+            self.assertIn(':lastfm:iosSimulatorArm64Test', logs)
         if succeeds:
             subprocess.run(['shasum', '-a', '256', '-c', 'ipa-sha256.txt'],
                            cwd=output / 'ipa', check=True, capture_output=True)

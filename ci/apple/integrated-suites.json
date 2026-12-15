@@ -33,5 +33,11 @@
       "IosRestoreInventoryTest": 3,
       "IosOfflinePersistenceTest": 1
     }
+  },
+  "lastfm": {
+    "report": "lastfm/build/test-results/iosSimulatorArm64Test",
+    "suites": {
+      "ScrobbleTest": 14
+    }
   }
 }

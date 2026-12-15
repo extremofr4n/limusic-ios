@@ -54,7 +54,7 @@ def verify(source, output):
 
 def source_policy(source):
     capabilities=(source/'composeApp/src/iosMain/kotlin/com/simohypers/limusic/expect/PlatformCapabilities.ios.kt').read_text()
-    for flag in ('downloads','storageStats','crossfade','equalizer'):
+    for flag in ('downloads', 'storageStats', 'crossfade', 'equalizer', 'volumeNormalization'):
         if not re.search(r'actual val '+flag+r': Boolean = true',capabilities):
             raise ValueError('Integrated capability must be enabled: '+flag)
     project=(source/'iosApp/project.yml').read_text()
