@@ -23,6 +23,24 @@ The upstream GitHub macOS smoke job is separately available by manual dispatch o
 explicit `ci:smoke` label on a pull request. The upstream foundation and IPA workflows
 use manual dispatch.
 
+## Local Kotlin/Native preflight
+
+With the repository’s Gradle setup and JDK 21, Linux can compile Kotlin libraries
+against the iOS device and simulator platform bindings.
+
+```bash
+./gradlew -Pkotlin.native.enableKlibsCrossCompilation=true \
+  :composeApp:compileKotlinIosArm64 :composeApp:compileKotlinIosSimulatorArm64 \
+  :composeApp:compileTestKotlinIosArm64 :composeApp:compileTestKotlinIosSimulatorArm64 \
+  :data:compileTestKotlinIosArm64 :data:compileTestKotlinIosSimulatorArm64 \
+  :lyricsService:compileTestKotlinIosArm64 :lyricsService:compileTestKotlinIosSimulatorArm64
+```
+
+This checks Kotlin symbols and signatures using the native compiler and iOS
+platform libraries. Apple-target KSP, Objective-C framework export and linking,
+Swift compilation, and simulator or physical-device execution still require macOS
+validation.
+
 Before release, sign and test on iOS 16 and current iOS. Validate background download
 delivery and recovery, existing download adoption, AirPlay routing, EQ and crossfade
 on actual outputs, and the widget's App Group. Measure tap to audible start using
