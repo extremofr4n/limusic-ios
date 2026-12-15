@@ -89,6 +89,13 @@ internal object IosOfflineStore {
         verifiedPath(id)
     }
 
+    /** A possible local source. Acquisition still verifies the receipt before AVPlayer sees it. */
+    fun hasCandidate(id: String): Boolean = guarded {
+        if (!isSafeOfflineId(id)) return@guarded false
+        migrateLegacy(id, legacyRoot)
+        fs.exists(file(id, "receipt")) && fs.exists(file(id, "m4a"))
+    }
+
     private fun legacyIds(directory: Path): List<String> =
         fs.listOrNull(directory).orEmpty().filter {
             it.name.endsWith(".m4a") && fs.metadata(it).isRegularFile &&
@@ -158,6 +165,7 @@ internal object IosOfflineStore {
             .sumOf { fs.metadata(it).size ?: 0L }
     }
     fun remove(id: String) = guarded {
+        require(isSafeOfflineId(id))
         audioRevision.value++
         fs.delete(legacyRoot / "$id.m4a", mustExist = false)
         listOf("legacy-migration", "pending", "pending.tmp", "receipt", "receipt.tmp", "part", "m4a", "art", "art.url", "art.tmp", "art.url.tmp")

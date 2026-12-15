@@ -207,6 +207,8 @@ internal class AvPlayerMediaPlayer(
     private var requestedFadeMs = 5_000
     private var skipAlbumFade = false
     private var warmingSlot: QueueSlot? = null
+    private var warmingSecondSlot: QueueSlot? = null
+    private var selectionGeneration = 0L
     private var warmingUrl: Deferred<ResolvedStream?>? = null
     private var warmRevision = 0L
     private var blockedWarmSlot: QueueSlot? = null
@@ -299,7 +301,9 @@ internal class AvPlayerMediaPlayer(
             IosOfflineStore.playbackRevision.drop(1).collect { invalidateWarmup() }
         }
         scope.launch {
-            combine(dataStoreManager.quality, dataStoreManager.videoQuality, dataStoreManager.cookie, ::Triple)
+            combine(dataStoreManager.quality, dataStoreManager.videoQuality, dataStoreManager.cookie) { audio, video, cookie ->
+                Triple(audio, video, cookie)
+            }
                 .drop(1).collect { invalidateWarmup() }
         }
         // AVPlayer's time observer stops firing when the time stops moving: exactly the state
@@ -351,6 +355,7 @@ internal class AvPlayerMediaPlayer(
     }
 
     override fun stop() {
+        selectionGeneration++
         invalidateWarmup()
         clearStartupMeasurement()
         _playWhenReady = false
@@ -488,6 +493,7 @@ internal class AvPlayerMediaPlayer(
     }
 
     override fun clearMediaItems() {
+        selectionGeneration++
         invalidateWarmup()
         clearStartupMeasurement()
         resolveJob?.cancel()
@@ -511,7 +517,9 @@ internal class AvPlayerMediaPlayer(
         playWhenReady: Boolean?,
     ) {
         val target = currentIndex.coerceIn(0, items.lastIndex.coerceAtLeast(0))
-        val same = !reload && items.getOrNull(target)?.mediaId == currentMediaItem?.mediaId
+        val selected = items.getOrNull(target)
+        val same = !reload && selected != null &&
+            selected.mediaId == currentMediaItem?.mediaId && selected.uri == currentMediaItem?.uri
         this.items = items
         index = target
         playWhenReady?.let { _playWhenReady = it }
@@ -676,6 +684,7 @@ internal class AvPlayerMediaPlayer(
     }
 
     override fun release() {
+        selectionGeneration++
         invalidateWarmup()
         clearStartupMeasurement()
         detachItemObserver()
@@ -709,6 +718,7 @@ internal class AvPlayerMediaPlayer(
         reason: Int,
     ) {
         val item = items.getOrNull(newIndex) ?: return
+        val generation = ++selectionGeneration
         val slot = queueSlot(newIndex)
         if (positionMs == 0L && play && fadeJob != null) {
             val deck = prepared
@@ -757,10 +767,14 @@ internal class AvPlayerMediaPlayer(
         notifyTimeline()
         Logger.d("AvPlayer", "load $newIndex ${item.mediaId} at ${positionMs}ms (play=$play)")
 
+        if (selectionGeneration != generation) {
+            warmed?.cancel()
+            readyDeck?.let(::discardDeck)
+            return
+        }
         if (readyDeck != null) {
             warmed?.cancel()
-            if (queueSlot(index) == slot && !stopped) adoptDeck(readyDeck)
-            else discardDeck(readyDeck)
+            adoptDeck(readyDeck)
             return
         }
         // Claim the in-flight upstream warmup when Next arrives before it finishes resolving.
@@ -816,9 +830,10 @@ internal class AvPlayerMediaPlayer(
         }
         // The second entry still warms the same persisted format cache. Keep one extraction
         // in flight, and avoid tying the second lookup to AVPlayer preroll completion.
+        val second = slots.getOrNull(1) ?: return
+        warmingSecondSlot = second
         secondWarmJob = scope.launch {
             resolving.join()
-            val second = slots.getOrNull(1) ?: return@launch
             val item = items.getOrNull(second.index)?.takeIf { queueSlot(second.index) == second } ?: return@launch
             if (second.mediaId != next.mediaId || second.uri != next.uri) resolveSafely(item, allowOffline = true)
         }
@@ -906,6 +921,7 @@ internal class AvPlayerMediaPlayer(
         blockedWarmSlot = null
         secondWarmJob?.cancel()
         secondWarmJob = null
+        warmingSecondSlot = null
         preResolveJob?.cancel()
         preResolveJob = null
         val deck = prepared
@@ -1031,6 +1047,7 @@ internal class AvPlayerMediaPlayer(
 
     private fun promoteDeck(deck: Deck, reason: Int) {
         if (prepared !== deck || nextSlots().firstOrNull() != deck.slot) return
+        selectionGeneration++
         val position = deckPosition(deck)
         prepared = null
         fadeJob?.cancel()
@@ -1093,23 +1110,22 @@ internal class AvPlayerMediaPlayer(
 
     private suspend fun resolveUri(item: GenericMediaItem, allowOffline: Boolean = true): ResolvedStream? {
         val raw = item.uri?.takeIf { it.isNotBlank() } ?: item.mediaId
-        if (raw.startsWith("http://") || raw.startsWith("https://") || raw.startsWith("file://")) {
+        if (raw.startsWith("http://") || raw.startsWith("https://") || raw.startsWith("file://") || raw.startsWith("/")) {
             return ResolvedStream(raw, 0L)
         }
 
         val isVideo = raw.startsWith(MERGING_DATA_TYPE.VIDEO)
         val videoId = raw.removePrefix(MERGING_DATA_TYPE.VIDEO)
         val cacheKey = if (isVideo) "${MERGING_DATA_TYPE.VIDEO}$videoId" else videoId
-        val cached = streamRepository.getNewFormat(cacheKey).firstOrNull()
-
-        // A downloaded track never touches the network, even when its format row has expired.
+        // The local path acquires and verifies its lease without requiring a format row.
         if (!isVideo && allowOffline) {
-            val local = withContext(Dispatchers.IO) { runCatching { IosOfflineStore.pathFor(videoId) }.getOrNull() }
-            if (local != null) {
-                Logger.i("AvPlayer", "local file for $videoId")
-                return ResolvedStream(local, cached?.durationMs() ?: 0L, offlineId = videoId)
+            val available = withContext(Dispatchers.IO) {
+                runCatching { IosOfflineStore.hasCandidate(videoId) }.getOrDefault(false)
             }
+            if (available) return ResolvedStream(url = "", durationMs = 0L, offlineId = videoId)
         }
+
+        val cached = streamRepository.getNewFormat(cacheKey).firstOrNull()
 
         val cachedUrl = if (isVideo) cached?.videoUrl else cached?.audioUrl
         if (cached != null && cachedUrl != null && cached.expiredTime > now()) {
@@ -1322,7 +1338,7 @@ internal class AvPlayerMediaPlayer(
         notifyIsPlaying(false)
         Logger.e("Equalizer", message)
         listeners.toList().forEach { listener ->
-            listener.onPlayerError(PlayerError(errorCode = -10001, errorCodeName = "EQUALIZER_UNAVAILABLE", message = message))
+            listener.onPlayerError(PlayerError(errorCode = -10001, errorCodeName = message, message = message))
         }
     }
 
@@ -1389,6 +1405,9 @@ internal class AvPlayerMediaPlayer(
     }
 
     private fun detachItemObserver() {
+        effectTimeout?.cancel()
+        effectTimeout = null
+        effectsVersion++
         endObserver?.let {
             NSNotificationCenter.defaultCenter.removeObserver(it)
             endObserver = null
@@ -1429,6 +1448,7 @@ internal class AvPlayerMediaPlayer(
         if (next >= 0) {
             load(next, 0L, _playWhenReady, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO)
         } else {
+            invalidateWarmup()
             setState(PlayerConstants.STATE_ENDED)
             notifyIsPlaying(false)
             notifyLoading(false)
@@ -1696,7 +1716,14 @@ internal class AvPlayerMediaPlayer(
     }
 
     private fun notifyTimeline() {
-        if (warmingSlot != null && warmingSlot != nextSlots().firstOrNull()) invalidateWarmup()
+        val slots = nextSlots()
+        if (warmingSlot != null && warmingSlot != slots.firstOrNull()) invalidateWarmup()
+        if (warmingSecondSlot != null && warmingSecondSlot != slots.getOrNull(1)) {
+            secondWarmJob?.cancel()
+            secondWarmJob = null
+            warmingSecondSlot = null
+        }
+        if (blockedWarmSlot != slots.firstOrNull()) blockedWarmSlot = null
         listeners.toList().forEach { it.onTimelineChanged(items, "avplayer") }
     }
 
@@ -1706,7 +1733,7 @@ internal class AvPlayerMediaPlayer(
 
     private fun applyRate() {
         val speed = _playbackParameters.speed.coerceIn(0.25f, 4f)
-        if (player.timeControlStatus == AVPlayerTimeControlStatusPlaying || _playWhenReady) {
+        if (effectsReady && (player.timeControlStatus == AVPlayerTimeControlStatusPlaying || _playWhenReady)) {
             player.rate = speed
         }
     }

@@ -56,21 +56,22 @@ Android app's, the Android-only layers were replaced with iOS equivalents.
 - **AirPlay, Bluetooth and speaker routing** from the player's output sheet, through Apple's route picker
 - **Playback speed**, sleep timer with fade-out, seek and volume from the system UI
 - **Offline downloads**: songs, albums, playlists and the liked-songs library saved as AAC files
-  in the app's own folder and played from disk with no network
+  in the app's own folder and played from disk with no network. Background transfers can resume
+  after an interrupted session. Existing downloads are adopted when their audio validates.
 - **Listen Together** rooms and **Play Anywhere** device linking, shared with the desktop app
 
 **Shipped but iOS-limited**
 
 | Area | What to expect on iOS |
 |---|---|
-| **Downloads** | Audio-only, in AAC inside the app's Documents folder (no folder picker). Downloads run while the app is open: iOS suspends them in the background, and an interrupted one starts over. The Wi-Fi-only switch is hidden |
-| **Crossfade, loudness normalization** | Android does these inside ExoPlayer; AVPlayer has no audio graph to hook into, so the settings are hidden. Planned on top of `AVAudioEngine`. The equalizer is implemented, on an `MTAudioProcessingTap` |
+| **Downloads** | Audio-only AAC in the app's Documents folder, with a Wi-Fi-only option. Folder selection remains Android-only. |
+| **Crossfade, loudness normalization** | The integration candidate overlaps eligible audio using two AVPlayer items. Loudness normalization remains planned for iOS. The equalizer uses an `MTAudioProcessingTap`. |
 | **Chromecast** | Google Cast is not implemented. The player's output sheet shows Apple's own route picker instead, which hands the existing session to AirPlay, Bluetooth or the speaker |
 | **QR scanning** (joining a Listen Together room) | The camera sheet says the scanner is not available; type the room code instead |
 | **Backup / restore, storage stats** | The archive and the storage numbers are Android file formats; the settings are hidden rather than writing a broken backup |
 | **Discord Rich Presence** | The OAuth redirect now returns to the app through its `limusic://` handler; the presence gateway itself is untested on iOS |
 | **Music videos, picture in picture** | Video renders in the player, but there is no PiP or background video yet |
-| **Widget, CarPlay, Siri shortcuts** | Not yet |
+| **Widgets, CarPlay, Siri shortcuts** | The integration candidate includes small and medium Now Playing widgets. CarPlay and app-defined Siri shortcuts remain planned. |
 | **In-app updates** | Impossible on iOS by design: a new build means a new IPA |
 
 The interface, the translations, the themes and the icons come from the Android app and are shared
