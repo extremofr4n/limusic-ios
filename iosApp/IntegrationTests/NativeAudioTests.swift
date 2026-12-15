@@ -113,6 +113,50 @@ final class CrossfadeTests: XCTestCase {
         XCTAssertLessThan(probe.position, 1200)
     }
 
+    @MainActor func testManualNextReusesMatchingDeckAndCancelsObsoleteLoads() async throws {
+        continueAfterFailure = false
+        assertIsolatedAudioHost()
+        NativeAudioDiagnostics.installProbeEqualizer()
+        let first = try audioFixture()
+        defer { try? FileManager.default.removeItem(at: first) }
+        let replacement = try audioFixture()
+        defer { try? FileManager.default.removeItem(at: replacement) }
+        let probe = NativePlayerProbeHandle(crossfade: false)
+        defer { probe.close(); try? AVAudioSession.sharedInstance().setActive(false) }
+        probe.enableReferenceEqualizer()
+        probe.start(first)
+        try await waitForPlayback { probe.standbyItem?.status == .readyToPlay }
+        probe.replaceUpcoming(replacement)
+        XCTAssertNil(probe.standbyItem)
+        try await waitForPlayback { probe.standbyItem?.status == .readyToPlay }
+        let matchingItem = try XCTUnwrap(probe.standbyItem)
+        // Wait for the EQ attachment and ensure this replacement, rather than the old URL, is ready.
+        let replacementAsset = try XCTUnwrap(matchingItem.asset as? AVURLAsset)
+        XCTAssertEqual(replacementAsset.url, replacement)
+        try await waitForPlayback { probe.standbyReady }
+        probe.next()
+        XCTAssertTrue(probe.activeItem === matchingItem)
+        XCTAssertFalse(probe.overlapping)
+        try await waitForPlayback { probe.activeFrames >= 1024 && probe.position > 0 }
+
+        probe.append(replacement)
+        probe.append(first)
+        probe.next()
+        probe.next()
+        try await waitForPlayback { probe.activeFrames >= 1024 && probe.position > 0 }
+        XCTAssertEqual(probe.index, 3)
+        XCTAssertEqual(probe.transitions, 4)
+        XCTAssertNil(probe.standbyItem)
+        XCTAssertNil(probe.error)
+    }
+
+    @MainActor private func waitForPlayback(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition() && ContinuousClock.now < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertTrue(condition(), "The expected playback state did not arrive within five seconds")
+    }
 }
 
 func audioFixture() throws -> URL {

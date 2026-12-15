@@ -11,7 +11,7 @@ REQUIRED={
     'EqualizerDSPTests':1,
     'AudioRenderingPreflightTests':1,
     'EqualizerTests':1,
-    'CrossfadeTests':2,
+    'CrossfadeTests':3,
     'WidgetPublisherTests':1,
 }
 

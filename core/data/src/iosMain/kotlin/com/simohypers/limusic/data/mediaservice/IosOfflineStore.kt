@@ -4,6 +4,8 @@ package com.simohypers.limusic.data.mediaservice
 
 import com.simohypers.limusic.common.*
 import com.simohypers.limusic.data.io.iosDirectory
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okio.*
 import okio.Path.Companion.toPath
 import platform.Foundation.*
@@ -11,6 +13,8 @@ import platform.Foundation.*
 /** All callers run on background workers. Lock covers integrity checks, receipts and leases. */
 internal object IosOfflineStore {
     private val lock = NSRecursiveLock()
+    private val audioRevision = MutableStateFlow(0L)
+    val playbackRevision = audioRevision.asStateFlow()
     private inline fun <T> guarded(block: () -> T): T {
         lock.lock()
         try { return block() } finally { lock.unlock() }
@@ -56,6 +60,7 @@ internal object IosOfflineStore {
     fun commit(id: String, partial: Path) = guarded {
         val audio = file(id, "m4a")
         fs.atomicMove(partial, audio)
+        audioRevision.value++
         val bytes = fs.metadata(audio).size ?: error("Missing file size")
         fs.write(file(id, "receipt.tmp")) { writeUtf8("$bytes|${digest(audio)}") }
         fs.atomicMove(file(id, "receipt.tmp"), file(id, "receipt"))
@@ -94,6 +99,7 @@ internal object IosOfflineStore {
             .sumOf { fs.metadata(it).size ?: 0L }
     }
     fun remove(id: String) = guarded {
+        audioRevision.value++
         listOf("pending", "pending.tmp", "receipt", "receipt.tmp", "part", "m4a", "art", "art.url", "art.tmp", "art.url.tmp")
             .forEach { fs.delete(file(id, it), mustExist = false) }
         refreshArtwork()

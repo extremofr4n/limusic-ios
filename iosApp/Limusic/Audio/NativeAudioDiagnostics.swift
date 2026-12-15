@@ -27,19 +27,28 @@ enum NativeAudioDiagnostics {
 }
 
 final class NativePlayerProbeHandle {
-    private let probe = NativeAudioEffectsKt.createNativePlayerProbe()
+    private let probe: NativePlayerProbe
+    init(crossfade: Bool = true) {
+        probe = NativeAudioEffectsKt.createNativePlayerProbe(crossfade: crossfade)
+    }
     var position: Int64 { probe.position }
     var nextPosition: Int64 { probe.nextPosition }
     var index: Int32 { probe.index }
     var overlapping: Bool { probe.overlapping }
     var transitions: Int32 { probe.transitions }
     var error: String? { probe.error }
+    var activeItem: AVPlayerItem? { probe.activeItem }
+    var standbyItem: AVPlayerItem? { probe.standbyItem }
+    var standbyReady: Bool { probe.standbyReady }
     var activeFrames: UInt64 { probe.activeItem.map { LiAudioEqualizer.processedFrames(for: $0) } ?? 0 }
     var incomingFrames: UInt64 { probe.standbyItem.map { LiAudioEqualizer.processedFrames(for: $0) } ?? 0 }
     func start(_ url: URL) { probe.start(url: url.absoluteString) }
     func enableReferenceEqualizer() { probe.enableReferenceEqualizer() }
     func pause() { probe.pause() }
     func play() { probe.play() }
+    func next() { probe.next() }
+    func replaceUpcoming(_ url: URL) { probe.replaceUpcoming(url: url.absoluteString) }
+    func append(_ url: URL) { probe.append(url: url.absoluteString) }
     func seek(_ position: Int64) { probe.seek(positionMs: position) }
     func close() { probe.close() }
 }

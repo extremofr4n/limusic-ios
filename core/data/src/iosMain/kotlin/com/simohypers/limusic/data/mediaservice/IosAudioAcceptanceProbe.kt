@@ -16,10 +16,11 @@ import kotlinx.coroutines.flow.flowOf
 /** Hosted-test seam: exercises the actual backend, with immutable configuration flows.
  * No UI or network endpoint invokes it. Uses fresh local fixtures and restores video ownership.
  */
-class IosAudioAcceptanceProbe {
+class IosAudioAcceptanceProbe(crossfade: Boolean) {
     private val previous = IosPlayback.player
     private val backend = AvPlayerMediaPlayer(LocalFixtureStreams, DataStoreManagerImpl(FixturePreferences),
-        fadeEnabledChanges = flowOf(DataStoreManager.TRUE), fadeDurationChanges = flowOf(1000),
+        fadeEnabledChanges = flowOf(if (crossfade) DataStoreManager.TRUE else DataStoreManager.FALSE),
+        fadeDurationChanges = flowOf(1000),
         skipAlbumChanges = flowOf(DataStoreManager.FALSE))
     var transitions: Int = 0
         private set
@@ -37,12 +38,20 @@ class IosAudioAcceptanceProbe {
     val overlapping: Boolean get() = backend.overlapping
     val activeItem get() = backend.activeItem
     val standbyItem get() = backend.standbyItem
+    val standbyReady get() = backend.standbyReady
     fun enableReferenceEqualizer() = backend.setEqualizer(List(10) { if (it == 5) 6f else 0f }, -6f)
     fun start(url: String) = backend.setQueue(listOf(
         GenericMediaItem("native_fixture_first", url, GenericMediaMetadata.EMPTY),
         GenericMediaItem("native_fixture_second", url, GenericMediaMetadata.EMPTY)), 0, 0, true, true)
     fun pause() = backend.pause()
     fun play() = backend.play()
+    fun next() = backend.seekToNext()
+    fun replaceUpcoming(url: String) = backend.replaceMediaItem(
+        1, GenericMediaItem("native_fixture_second", url, GenericMediaMetadata.EMPTY),
+    )
+    fun append(url: String) = backend.addMediaItem(
+        GenericMediaItem("native_fixture_${backend.mediaItemCount}", url, GenericMediaMetadata.EMPTY),
+    )
     fun seek(positionMs: Long) = backend.seekTo(positionMs)
     fun close() {
         backend.release()
