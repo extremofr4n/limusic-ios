@@ -1,0 +1,32 @@
+name: macOS runner probe
+run-name: ${{ github.event.head_commit.message }}
+
+on:
+  push:
+    branches:
+      - diagnostics/macos-runner-probe
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    if: >-
+      github.event.head_commit.message == 'Probe macos-15' ||
+      github.event.head_commit.message == 'Probe macos-26' ||
+      github.event.head_commit.message == 'Probe macos-15-intel'
+    runs-on: >-
+      ${{ github.event.head_commit.message == 'Probe macos-15' && 'macos-15' ||
+          github.event.head_commit.message == 'Probe macos-26' && 'macos-26' ||
+          'macos-15-intel' }}
+    timeout-minutes: 5
+    steps:
+      - name: Record macOS runner and Apple SDK inventory
+        shell: bash
+        run: |
+          uname -m
+          sw_vers
+          xcodebuild -version
+          xcodebuild -showsdks
+          printf 'Physical memory (bytes): '
+          sysctl -n hw.memsize
