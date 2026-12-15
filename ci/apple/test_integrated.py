@@ -31,4 +31,25 @@ class IntegratedTests(unittest.TestCase):
         self.assertIn('AudioRoutePickerTest',plan['airplay']['suites'])
         self.assertIn('JapaneseNativeReadingTest',plan['romaji']['suites'])
 
+    def test_missing_suite_preserves_other_feature_results(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            output = root / 'artifacts'
+            output.mkdir()
+            plan = json.loads((v.ROOT/'integrated-suites.json').read_text())
+            report = root / plan['airplay']['report']
+            report.mkdir(parents=True)
+            (report/'TEST-picker.xml').write_text(
+                '<testsuite tests="2" failures="0" errors="0" skipped="0">'
+                '<testcase classname="app.AudioRoutePickerTest" name="testOne"/>'
+                '<testcase classname="app.AudioRoutePickerTest" name="testTwo"/>'
+                '</testsuite>'
+            )
+            with self.assertRaisesRegex(ValueError, 'Missing or failing native test results'):
+                v.verify(root, output)
+            results = json.loads((output/'kotlin-features.json').read_text())
+            self.assertEqual(results['airplay']['required_suites'], {'AudioRoutePickerTest': 2})
+            self.assertIn('error', results['romaji'])
+            self.assertTrue((output/'airplay/kotlin-results/TEST-picker.xml').is_file())
+
 if __name__=='__main__': unittest.main()

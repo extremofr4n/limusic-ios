@@ -4,7 +4,14 @@ import json
 from pathlib import Path
 import sys
 from validation import swift_results
-REQUIRED={'NativeIntegrationTests':2,'OfflineCompletionTests':1,'NativeAudioTests':5,'WidgetPublisherTests':1}
+REQUIRED={
+    'NativeIntegrationTests':2,
+    'OfflineCompletionTests':1,
+    'AudioCapabilityTests':1,
+    'EqualizerTests':2,
+    'CrossfadeTests':2,
+    'WidgetPublisherTests':1,
+}
 
 
 def verify(summary, name):
@@ -18,9 +25,9 @@ if __name__=='__main__':
     try:
         if sys.argv[1]=='plan':
             lines=[]
-            for name,count in REQUIRED.items():
+            for name in REQUIRED:
                 bundle='LimusicWidgetTests' if name=='WidgetPublisherTests' else 'IntegratedNativeTests'
-                lines.append(f'{bundle} {name} {count}')
+                lines.append(f'{bundle} {name}')
             Path(sys.argv[2]).write_text('\n'.join(lines)+'\n')
         else:
             verify(json.loads(Path(sys.argv[3]).read_text()),sys.argv[2])

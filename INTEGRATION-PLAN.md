@@ -1,11 +1,50 @@
-# Six-feature integration plan (proposal, no merges authorized)
+# Six-feature integration candidate
 
 All six feature requirements remain scoped to offline downloads, AirPlay, Japanese
 romaji, home screen widgets, crossfade and EQ. Existing UI/themes, Android, iOS 16,
 GPL attribution and user data remain constraints. A source change or an unsigned
-IPA is not device acceptance. No native test success is currently established.
+IPA is not device acceptance. The native evidence below distinguishes the baseline
+from the integrated candidate.
 
-## Merge dependencies and sequencing
+## Candidate and release gates
+
+- The integration branch `integration/ios-six-features` descends from the verified
+  rollback source `e8e0c5b69aae05dac7108ff80928c286ee2122b6` on `fix/ios-baseline`.
+  The AirPlay, Japanese romanization, offline downloads and widgets branch heads
+  are all ancestors of the integration branch. Crossfade and EQ use two AVPlayer
+  decks with independent offline leases and per-item audio processing taps.
+- The manual Codemagic workflow `integrated-native` uses one cached M2 runner and
+  one source checkout. It runs the Kotlin simulator suites in a single Gradle graph,
+  builds the simulator app and XCTest bundles once, and records the crossfade and EQ
+  suites separately. Kotlin and Swift failures block the one unsigned device IPA.
+  The device build compiles the arm64 framework and verifies the embedded widget,
+  iOS 16 minimum versions and package integrity. The workflow needs the existing
+  `limusic_ci_readonly` environment group for the duplicate-build guard.
+- Linux integration verification executed 217 host tests across nine modules,
+  46 CI fixtures, five portable DSP tests, the C address/undefined-behavior sanitizer
+  fixture, and ten PR-gate fixtures. The Compose, data and scraper host suites were
+  blocked before execution by HTTP 403 responses for the pinned PipePipe and BravePipe
+  artifacts from JitPack/JogAmp. The integrated Apple build, Xcode tests and IPA are
+  pending owner approval to run. The verified baseline result is recorded in
+  [NATIVE-CI.md](NATIVE-CI.md).
+
+### One signed device acceptance pass
+
+| Feature | Check with the combined IPA on iOS 16 and current iOS |
+| --- | --- |
+| AirPlay | Pair with an actual receiver. Verify streaming and downloaded playback, route changes and loss, lock-screen controls, and return to speaker/headphones. |
+| Japanese romaji | Toggle it on timed lyrics with mixed kana and kanji. Check the original text, timing and offline display. |
+| Offline downloads | Finish transfers in the background, relaunch after interruption, cold-start without network, and delete a download while the active deck holds a lease. |
+| Widgets | Sign the app and widget extension with the matching App Group entitlement. Add both widget sizes and verify artwork, track updates, expiry, and the link back to the app. |
+| Crossfade | Measure the overlap and gain envelope for local and streaming AAC on speaker, Bluetooth and AirPlay. Check pause/resume, seek, queue edits, route changes, speed, and exactly one metadata/scrobble transition. |
+| Equalizer | Measure frequency response, clipping and both decks during overlap for local and streaming audio. Exercise HLS fallback and AirPlay, where the system may bypass the tap. Verify the app reports loss of processing rather than silently playing dry. |
+
+The simulator's local PCM tap fixtures cannot establish rendered AirPlay audio,
+HLS support, device resource use or background delivery. If a format or route stops
+delivering frames to the tap, the candidate reports the loss and pauses playback.
+Full audio feasibility remains open until the physical route/source matrix is measured.
+
+## Original merge dependencies and sequencing
 
 1. Review foundation instructions (#1), baseline/JDK proposal (#2) and CI recovery
    (#6). The baseline ref e8e0c5b stays unchanged until a separately reviewed owner-

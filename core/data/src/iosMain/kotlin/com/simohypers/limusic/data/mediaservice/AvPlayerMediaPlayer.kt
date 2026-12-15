@@ -735,7 +735,10 @@ internal class AvPlayerMediaPlayer(
     }
 
     private fun onEnded() {
-        incoming?.takeIf { fadeJob != null && it.effectsReady && it.item.status == AVPlayerItemStatusReadyToPlay }
+        incoming?.takeIf {
+            fadeJob != null && fadeFraction > 0.0 && it.effectsReady &&
+                it.player.timeControlStatus == AVPlayerTimeControlStatusPlaying
+        }
             ?.let { promote(it); return }
         if (repeatMode == PlayerConstants.REPEAT_MODE_ONE) {
             player.seekToTime(CMTimeMakeWithSeconds(0.0, 600))
@@ -869,16 +872,27 @@ internal class AvPlayerMediaPlayer(
                 else if (_playWhenReady) { player.play(); applyRate() }
             }
         } }
-        incoming?.let { deck ->
-            deck.effectsReady = false
-            configureEqualizer(deck.item) { error ->
-                if (incoming === deck) {
+        incoming?.let(::configureIncomingEqualizer)
+    }
+
+    private fun configureIncomingEqualizer(deck: Deck) {
+        deck.effectsReady = false
+        configureEqualizer(deck.item) { error ->
+            when {
+                playerItem === deck.item -> {
+                    // The native tap can report loss of processing long after attachment.
+                    // Its callback follows the item through promotion to the active deck.
+                    if (error != null) effectFailure(error)
+                }
+                incoming === deck -> {
                     deck.effectsReady = error == null
                     if (error != null) {
-                        cancelIncoming(); failedPreloadId = deck.id
+                        cancelIncoming()
+                        failedPreloadId = deck.id
                         Logger.w("AudioEffects", "Next item cannot apply EQ; normal transition will surface the error")
                     }
                 }
+                else -> Unit
             }
         }
     }
@@ -950,15 +964,7 @@ internal class AvPlayerMediaPlayer(
                         delay(if (near) 50 else 500)
                     }
                 }
-                configureEqualizer(item) { error ->
-                    if (incoming === deck) {
-                        deck.effectsReady = error == null
-                        if (error != null) {
-                            cancelIncoming(); failedPreloadId = deck.id
-                            Logger.w("AudioEffects", "Next item cannot apply EQ; normal transition will surface the error")
-                        }
-                    }
-                }
+                configureIncomingEqualizer(deck)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
                 failedPreloadId = next.mediaId
@@ -1002,7 +1008,8 @@ internal class AvPlayerMediaPlayer(
         fadeJob = scope.launch {
             var elapsed = 0.0
             var mark = TimeSource.Monotonic.markNow()
-            var startup = true
+            var waiting = 0.0
+            var rampDuration = length.toDouble()
             while (isActive && incoming === deck) {
                 delay(20)
                 val delta = mark.elapsedNow().inWholeNanoseconds / 1_000_000.0
@@ -1011,20 +1018,26 @@ internal class AvPlayerMediaPlayer(
                     Logger.w("AudioEffects", "Incoming item failed; restoring outgoing gain")
                     cancelIncoming(); failedPreloadId = deck.id; return@launch
                 }
-                if (!_playWhenReady) continue
+                if (!_playWhenReady) {
+                    waiting = 0.0
+                    continue
+                }
                 if (deck.player.timeControlStatus != AVPlayerTimeControlStatusPlaying) {
-                    // Do not fade the audible deck into a stalled one. A short startup allowance
-                    // permits AVPlayer's initial scheduling; later stalls restore the outgoing deck.
-                    if (!startup || elapsed > 250) {
+                    // Allow AVPlayer to schedule the incoming audio after play or resume.
+                    // Hold the current gains during this window and abandon a sustained stall.
+                    waiting += delta
+                    if (waiting > 250) {
                         Logger.w("AudioEffects", "Incoming overlap stalled; restoring outgoing gain")
                         cancelIncoming(); failedPreloadId = deck.id; return@launch
                     }
-                    elapsed += delta
                     continue
                 }
-                if (startup) { elapsed = 0.0; startup = false }
+                if (elapsed == 0.0) {
+                    rampDuration = minOf(rampDuration, ((lastDuration - currentPosition) / speed).coerceAtLeast(1.0))
+                }
+                waiting = 0.0
                 elapsed += delta
-                fadeFraction = (elapsed / length).coerceIn(0.0, 1.0)
+                fadeFraction = (elapsed / rampDuration).coerceIn(0.0, 1.0)
                 applyVolume()
                 if (fadeFraction >= 1.0) { promote(deck); return@launch }
             }

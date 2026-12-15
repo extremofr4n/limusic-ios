@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import sys
 import re
+import xml.etree.ElementTree as ET
 from native_stages import check_suites
 
 ROOT=Path(__file__).resolve().parent
@@ -12,12 +13,22 @@ ROOT=Path(__file__).resolve().parent
 
 def verify(source, output):
     summary={}
+    failed=[]
     for name,plan in json.loads((ROOT/'integrated-suites.json').read_text()).items():
         report=source/plan['report']
-        summary[name]=check_suites(report,plan['suites'])
-        shutil.copytree(report,output/name/'kotlin-results',dirs_exist_ok=True)
-        (output/name/'summary.json').write_text(json.dumps(summary[name],indent=2))
+        destination=output/name
+        destination.mkdir(exist_ok=True)
+        if report.is_dir():
+            shutil.copytree(report,destination/'kotlin-results',dirs_exist_ok=True)
+        try:
+            summary[name]=check_suites(report,plan['suites'])
+        except (ValueError, OSError, ET.ParseError) as error:
+            failed.append(name)
+            summary[name]={'error':str(error)}
+        (destination/'summary.json').write_text(json.dumps(summary[name],indent=2))
     (output/'kotlin-features.json').write_text(json.dumps(summary,indent=2))
+    if failed:
+        raise ValueError('Missing or failing native test results: '+', '.join(failed))
 
 
 def source_policy(source):

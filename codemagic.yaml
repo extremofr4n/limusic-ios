@@ -29,7 +29,6 @@ workflows:
       - /tmp/limusic-integrated-artifacts/*.json
       - /tmp/limusic-integrated-artifacts/*.log
       - /tmp/limusic-integrated-artifacts/*.ipa
-      - /tmp/limusic-integrated-artifacts/NativeTests.xcresult
       - /tmp/limusic-integrated-artifacts/common/**
       - /tmp/limusic-integrated-artifacts/airplay/**
       - /tmp/limusic-integrated-artifacts/romaji/**

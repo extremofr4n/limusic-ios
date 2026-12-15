@@ -3,13 +3,16 @@ import XCTest
 import AVFoundation
 @testable import Limusic
 
-final class NativeAudioTests: XCTestCase {
+final class AudioCapabilityTests: XCTestCase {
     @MainActor func testRealStartupAndAllAudioCapabilitiesAreEnabled() {
         XCTAssertTrue(NativeAudioDiagnostics.bootSucceeded)
         for feature in ["downloads", "storageStats", "crossfade", "equalizer"] {
             XCTAssertTrue(NativeAudioDiagnostics.capabilities.contains("\(feature)=true"))
         }
     }
+}
+
+final class EqualizerTests: XCTestCase {
     func testLinkedNativeProcessorRendersSixDbAtOneKhz() throws {
         let input = (0..<48000).map { Float(0.1 * sin(2 * .pi * 1000 * Double($0) / 48000)) }
         var bands = Array(repeating: 0.0, count: 10); bands[5] = 6
@@ -17,16 +20,6 @@ final class NativeAudioTests: XCTestCase {
         let rms = sqrt(output.suffix(24000).reduce(0.0) { $0 + Double($1 * $1) } / 24000)
         let db = 20 * log10(rms / (0.1 / sqrt(2)))
         XCTAssertEqual(db, 6, accuracy: 0.15)
-    }
-    private func audioFixture() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
-        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1))
-        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 192000))
-        buffer.frameLength = 192000
-        let samples = try XCTUnwrap(buffer.floatChannelData)[0]
-        for i in 0..<192000 { samples[i] = Float(0.05 * sin(2 * .pi * 1000 * Double(i) / 48000)) }
-        do { let file = try AVAudioFile(forWriting: url, settings: format.settings); try file.write(from: buffer) }
-        return url
     }
     @MainActor func testAVPlayerActuallyDeliversLocalPcmThroughTheTap() async throws {
         let url = try audioFixture()
@@ -51,6 +44,9 @@ final class NativeAudioTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(NativeAudioDiagnostics.processedFrames(item), 1024,
             "A configured audioMix is not sufficient: real PCM callbacks are required")
     }
+}
+
+final class CrossfadeTests: XCTestCase {
     @MainActor func testRealBackendOverlapsEqPausesBothDecksAndPromotesOnce() async throws {
         let url = try audioFixture()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -103,4 +99,16 @@ final class NativeAudioTests: XCTestCase {
         XCTAssertLessThan(probe.position, 1200)
     }
 
+}
+
+private func audioFixture() throws -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+    let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1))
+    let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 192000))
+    buffer.frameLength = 192000
+    let samples = try XCTUnwrap(buffer.floatChannelData)[0]
+    for i in 0..<192000 { samples[i] = Float(0.05 * sin(2 * .pi * 1000 * Double(i) / 48000)) }
+    let file = try AVAudioFile(forWriting: url, settings: format.settings)
+    try file.write(from: buffer)
+    return url
 }
