@@ -233,13 +233,20 @@ Actions tab. `ios-ipa` accepts `Debug` (default, fast) or `Release` (the publish
 whole-program link, ~80 minutes, job timeout 150 minutes). The `Debug` commands above are the
 quick local loop; the Release build is best left to CI.
 
-Last.fm needs your own API credentials and they are not in the repo. Add them to
-`local.properties` — everything else builds and runs without them:
+Last.fm requires an API key and shared secret. The integration appears in Settings → Integrations
+and displays a setup message if credentials are missing. For local builds, add both to the
+git-ignored `local.properties`:
 
 ```
 LASTFM_API_KEY=your_key
 LASTFM_SECRET=your_secret
 ```
+
+For Codemagic, add both variables to the private `limusic_ci_readonly` environment group.
+Gradle reads the pair from the build environment and the same variables reach the Xcode
+build phase. Use credentials authorized for this app. A distributed app binary contains
+the signing material for the Last.fm API, so keep repository, build logs and artifacts
+within the intended distribution scope.
 
 ---
 

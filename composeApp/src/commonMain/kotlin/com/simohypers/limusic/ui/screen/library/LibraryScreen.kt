@@ -1,5 +1,6 @@
 package com.simohypers.limusic.ui.screen.library
 
+import com.simohypers.limusic.domain.library.organizationKey
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.CircleShape
@@ -314,18 +315,19 @@ fun LibraryScreen(
             }
 
             LibraryChipType.LOCAL_PLAYLIST -> {
+                val organization by viewModel.organization.collectAsStateWithLifecycle()
+                var folderId by rememberSaveable { mutableStateOf<Long?>(null) }
+                val folder = organization.folders.firstOrNull { it.id == folderId }
+                val filtered = if (folder == null) allPlaylists else allPlaylists.filter { it.organizationKey() in folder.members }
                 GridLibraryPlaylist(
                     navController,
                     innerPadding.copy(top = topAppBarHeight),
-                    if (playlistsLoading) LocalResource.Loading() else LocalResource.Success(allPlaylists),
+                    if (playlistsLoading) LocalResource.Loading() else LocalResource.Success(filtered),
                     onScrolling = onScrolling,
                     emptyText = Res.string.no_playlists_added,
-                    createNewPlaylist = {
-                        showAddSheet = true
-                    },
-                ) {
-                    loadPlaylists(true)
-                }
+                    createNewPlaylist = { showAddSheet = true },
+                    header = { LibraryOrganizationHeader(viewModel, organization, allPlaylists, folder?.id) { folderId = it } },
+                ) { loadPlaylists(true) }
             }
 
             LibraryChipType.ALBUMS -> {

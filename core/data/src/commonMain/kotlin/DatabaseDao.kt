@@ -193,6 +193,14 @@ interface DatabaseDao {
         offset: Int,
     ): List<SongEntity>
 
+    @Query(
+        "SELECT * FROM song WHERE (:downloadedOnly = 0 OR downloadState = 3) AND " +
+            "(instr(lower(title), lower(:query)) > 0 OR instr(lower(COALESCE(albumName, '')), lower(:query)) > 0 " +
+            "OR instr(lower(COALESCE(artistName, '')), lower(:query)) > 0) " +
+            "ORDER BY CASE WHEN title = :query COLLATE NOCASE THEN 0 ELSE 1 END, inLibrary DESC LIMIT 100",
+    )
+    suspend fun findLocalTracks(query: String, downloadedOnly: Boolean): List<SongEntity>
+
     @Query("SELECT * FROM song ORDER BY inLibrary DESC LIMIT :limit OFFSET 0")
     suspend fun getAllSongs(limit: Int): List<SongEntity>
 
@@ -1188,9 +1196,9 @@ interface DatabaseDao {
         "SELECT l.videoId, COUNT(*) AS plays, SUM(l.secs) AS secs, MIN(f.firstAt) AS firstAt, s.title, s.artistName, " +
             "s.artistId, s.albumName, s.albumId, s.durationSeconds, s.thumbnails, s.videoType FROM listens l " +
             "JOIN (SELECT videoId, MIN(playedAt) AS firstAt FROM listens GROUP BY videoId) f ON f.videoId = l.videoId " +
-            "LEFT JOIN song s ON s.videoId = l.videoId WHERE l.playedAt >= :since GROUP BY l.videoId",
+            "LEFT JOIN song s ON s.videoId = l.videoId WHERE l.playedAt >= :since AND l.playedAt < :until GROUP BY l.videoId",
     )
-    suspend fun getSongPlaysSince(since: Long): List<SongPlays>
+    suspend fun getSongPlaysSince(since: Long, until: Long): List<SongPlays>
 
     // ===== Clear listening history + drop orphaned songs =====
     //

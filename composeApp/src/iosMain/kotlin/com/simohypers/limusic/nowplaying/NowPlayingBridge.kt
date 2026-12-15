@@ -81,6 +81,10 @@ interface NowPlayingWidgetObserver {
 
 fun performNowPlayingCommand(command: String): Boolean = NowPlayingBridge.performCommand(command)
 
+suspend fun resumePlaybackFromShortcut(): Boolean = NowPlayingBridge.resumeFromShortcut()
+
+fun currentShortcutTrack(): String? = NowPlayingBridge.shortcutTrack()
+
 fun setNowPlayingWidgetObserver(observer: NowPlayingWidgetObserver): Long = NowPlayingBridge.setWidgetObserver(observer)
 fun clearNowPlayingWidgetObserver(token: Long) { NowPlayingBridge.clearWidgetObserver(token) }
 
@@ -132,6 +136,17 @@ internal object NowPlayingBridge {
         }
         publish(h)
         return true
+    }
+
+    suspend fun resumeFromShortcut(): Boolean {
+        val playback = handler ?: return false
+        return performCommand("play") || playback.restoreQueueAndPlay()
+    }
+
+    fun shortcutTrack(): String? {
+        val state = handler?.nowPlayingState?.value ?: return null
+        if (state.mediaItem.mediaId.isEmpty()) return null
+        return state.songEntity?.title ?: state.track?.title ?: state.mediaItem.metadata.title
     }
 
     private var widgetToken = 0L

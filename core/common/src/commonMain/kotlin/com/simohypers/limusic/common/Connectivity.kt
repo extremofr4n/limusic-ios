@@ -21,6 +21,7 @@ object Connectivity {
         val validated: Boolean = true,
         /** Bumped when the default network changes or gains validation: a connection opened before may be dead. */
         val generation: Int = 0,
+        val cellular: Boolean = false,
     )
 
     // Online until Android says otherwise: a wrong "offline" would stop the app from even trying.
@@ -37,11 +38,12 @@ object Connectivity {
     fun update(
         network: Long?,
         validated: Boolean,
+        cellular: Boolean = false,
     ) = synchronized(lock) {
         val old = _state.value
         val fresh = network != null && (network != this.network || (validated && !old.validated))
         this.network = network
-        _state.value = State(network != null, network != null && validated, if (fresh) old.generation + 1 else old.generation)
+        _state.value = State(network != null, network != null && validated, if (fresh) old.generation + 1 else old.generation, network != null && cellular)
     }
 
     /** [network] went away. Only the default one's loss matters; an old one dropping after a switch does not. */

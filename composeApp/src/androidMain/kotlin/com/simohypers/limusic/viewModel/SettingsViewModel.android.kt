@@ -97,10 +97,22 @@ actual suspend fun calculateDataFraction(cacheRepository: CacheRepository): Sett
     }
 }
 
-actual suspend fun readPickedFile(uri: Uri): ByteArray {
+actual suspend fun readPickedFile(uri: Uri, maxBytes: Int?): ByteArray {
     val application: Context = getKoin().get()
-    return application.contentResolver.openInputStream(uri.toAndroidUri())?.use { it.readBytes() }
-        ?: error("Cannot open $uri")
+    return application.contentResolver.openInputStream(uri.toAndroidUri())?.use { input ->
+        if (maxBytes == null) input.readBytes()
+        else {
+            val bounded = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(4096)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                require(bounded.size() + count <= maxBytes)
+                bounded.write(buffer, 0, count)
+            }
+            bounded.toByteArray()
+        }
+    } ?: error("Cannot open the selected document")
 }
 
 actual suspend fun restoreNative(

@@ -1,5 +1,18 @@
 package com.simohypers.limusic.ui.screen.home
 
+import com.simohypers.limusic.common.IOS_ALBUM_REPLAY_GAIN
+import limusic.composeapp.generated.resources.album_replay_gain
+import com.simohypers.limusic.common.IOS_AUTOMIX
+import limusic.composeapp.generated.resources.automix_title
+import limusic.composeapp.generated.resources.automix_detail
+import limusic.composeapp.generated.resources.player_artwork_gestures
+import limusic.composeapp.generated.resources.cellular_audio_quality
+import limusic.composeapp.generated.resources.use_wifi_quality
+import com.simohypers.limusic.common.OFFLINE_LYRICS_PREFERENCE
+import limusic.composeapp.generated.resources.save_offline_lyrics
+import limusic.composeapp.generated.resources.preferences_export_title
+import limusic.composeapp.generated.resources.preferences_restore_title
+import limusic.composeapp.generated.resources.player_control_haptics
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
@@ -130,6 +143,7 @@ import com.simohypers.limusic.ui.navigation.destination.home.WhatsNewDestination
 import com.simohypers.limusic.ui.navigation.destination.home.DiscordSettingsDestination
 import com.simohypers.limusic.ui.navigation.destination.home.LyricsSourcesDestination
 import com.simohypers.limusic.ui.navigation.destination.home.LastfmSettingsDestination
+import limusic.composeapp.generated.resources.lastfm_not_configured
 import limusic.composeapp.generated.resources.lastfm_not_connected
 import limusic.composeapp.generated.resources.lastfm_paused
 import com.simohypers.limusic.ui.navigation.destination.home.SettingsSectionDestination
@@ -489,6 +503,8 @@ fun SettingScreen(
                 viewModel.restore(it.toKmpUri())
             }
         }
+
+    val settingsImport = filePickerResult { uri -> uri?.let { viewModel.previewSettingsFile(it.toKmpUri()) } }
 
     // Import playlists converted on the web. filePickerResult offers every file type, because a
     // converted .json arrives with whatever MIME its source assigned it, and an application/json
@@ -980,6 +996,16 @@ fun SettingScreen(
                     SettingsSection.APPEARANCE -> {
                         AppearanceSettings(sharedViewModel, navController)
                         SettingGroup(title = stringResource(Res.string.appearance_player)) {
+                            if (getPlatform() == Platform.iOS) {
+                                val haptics by sharedViewModel.playerHaptics.collectAsStateWithLifecycle()
+                                SettingItem(
+                                    title = stringResource(Res.string.player_control_haptics),
+                                    switch = haptics to sharedViewModel::setPlayerHaptics,
+                                )
+                                val gestures by sharedViewModel.artworkGestures.collectAsStateWithLifecycle()
+                                SettingItem(title = stringResource(Res.string.player_artwork_gestures),
+                                    switch = gestures to sharedViewModel::setArtworkGestures)
+                            }
                             PlayerStylePicker(nowPlayingStyle, onStyle = sharedViewModel::setNowPlayingStyle)
                             SettingItem(
                                 title = stringResource(Res.string.flat_progress_bar),
@@ -1031,6 +1057,25 @@ fun SettingScreen(
                                     )
                                 },
                             )
+                            if (getPlatform() == Platform.iOS) {
+                                val cellular by viewModel.cellularAudioQuality.collectAsStateWithLifecycle(initialValue = null)
+                                val inherit = stringResource(Res.string.use_wifi_quality)
+                                val title = stringResource(Res.string.cellular_audio_quality)
+                                val confirm = stringResource(Res.string.change)
+                                val cancel = stringResource(Res.string.cancel)
+                                SettingItem(title = title, value = cellular?.takeIf { it.isNotBlank() }?.substringBefore(" - ") ?: inherit,
+                                    navigates = true, onClick = {
+                                        val items = listOf(inherit) + STREAM_QUALITY.items.map { it.toString() }
+                                        viewModel.setAlertData(SettingAlertState(
+                                            title = title,
+                                            selectOne = SettingAlertState.SelectData(items.map { (it == (cellular?.takeIf(String::isNotBlank) ?: inherit)) to it }),
+                                            confirm = confirm to { selected ->
+                                                viewModel.setCellularAudioQuality(selected.selectOne?.getSelected()?.takeUnless { it == inherit })
+                                            },
+                                            dismiss = cancel,
+                                        ))
+                                    })
+                            }
                             SettingItem(
                                 title = stringResource(Res.string.download_quality),
                                 navigates = true,
@@ -1289,6 +1334,17 @@ fun SettingScreen(
                                     })
                                 }
                             }
+                            if (getPlatform() == Platform.iOS) {
+                                val albumGain by remember(viewModel) { viewModel.queueSetting(IOS_ALBUM_REPLAY_GAIN) }
+                                    .collectAsStateWithLifecycle(initialValue = false)
+                                SettingItem(title = stringResource(Res.string.album_replay_gain),
+                                    switch = albumGain to { viewModel.setQueueSetting(IOS_ALBUM_REPLAY_GAIN, it) })
+                                val autoMix by remember(viewModel) { viewModel.queueSetting(IOS_AUTOMIX) }
+                                    .collectAsStateWithLifecycle(initialValue = false)
+                                SettingItem(title = stringResource(Res.string.automix_title),
+                                    subtitle = stringResource(Res.string.automix_detail),
+                                    switch = autoMix to { viewModel.setQueueSetting(IOS_AUTOMIX, it) })
+                            }
                             if (PlatformCapabilities.crossfade) {
                                 // Crossfade (all platforms)
                                 SettingItem(
@@ -1522,46 +1578,52 @@ fun SettingScreen(
                                 onClick = { navController.navigate(DiscordSettingsDestination) },
                             )
                         }
-                        // Hidden when the build has no Last.fm key in local.properties.
-                        if (viewModel.lastfmAvailable) {
-                            val lastfmConnecting by sharedViewModel.lastfmConnecting.collectAsStateWithLifecycle()
-                            val lastfmConfig by viewModel.lastfmConfig.collectAsStateWithLifecycle()
-                            val lastfmProfile by viewModel.lastfmProfile.collectAsStateWithLifecycle()
-                            SettingGroup(title = null) {
-                                SettingItem(
-                                    title = "Last.fm",
-                                    subtitle =
-                                        when {
-                                            lastfmLoggedIn && !lastfmConfig.enabled -> stringResource(Res.string.lastfm_paused)
-                                            lastfmLoggedIn -> stringResource(Res.string.lastfm_scrobbling_as, lastfmUsername)
-                                            lastfmConnecting -> stringResource(Res.string.lastfm_approve_in_browser)
-                                            else -> stringResource(Res.string.lastfm_not_connected)
-                                        },
-                                    smallSubtitle = true,
-                                    leading = {
-                                        if (lastfmLoggedIn && lastfmProfile?.image != null) {
-                                            AsyncImage(
-                                                model = lastfmProfile?.image,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(40.dp).clip(CircleShape),
-                                            )
-                                        } else {
-                                            Box(
-                                                Modifier.size(40.dp).clip(CircleShape).background(LastfmRed),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(LimusicIcons.Lastfm, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-                                            }
-                                        }
+                        val lastfmConnecting by sharedViewModel.lastfmConnecting.collectAsStateWithLifecycle()
+                        val lastfmConfig by viewModel.lastfmConfig.collectAsStateWithLifecycle()
+                        val lastfmProfile by viewModel.lastfmProfile.collectAsStateWithLifecycle()
+                        SettingGroup(title = null) {
+                            SettingItem(
+                                title = "Last.fm",
+                                subtitle =
+                                    when {
+                                        !viewModel.lastfmAvailable -> stringResource(Res.string.lastfm_not_configured)
+                                        lastfmLoggedIn && !lastfmConfig.enabled -> stringResource(Res.string.lastfm_paused)
+                                        lastfmLoggedIn -> stringResource(Res.string.lastfm_scrobbling_as, lastfmUsername)
+                                        lastfmConnecting -> stringResource(Res.string.lastfm_approve_in_browser)
+                                        else -> stringResource(Res.string.lastfm_not_connected)
                                     },
-                                    navigates = true,
-                                    onClick = { navController.navigate(LastfmSettingsDestination) },
-                                )
-                            }
+                                smallSubtitle = true,
+                                leading = {
+                                    if (lastfmLoggedIn && lastfmProfile?.image != null) {
+                                        AsyncImage(
+                                            model = lastfmProfile?.image,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(40.dp).clip(CircleShape),
+                                        )
+                                    } else {
+                                        Box(
+                                            Modifier.size(40.dp).clip(CircleShape).background(LastfmRed),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(LimusicIcons.Lastfm, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                        }
+                                    }
+                                },
+                                navigates = true,
+                                onClick = { navController.navigate(LastfmSettingsDestination) },
+                            )
                         }
                     }
                     SettingsSection.DEVICES -> Unit
                     SettingsSection.DATA -> {
+                        if (getPlatform() == Platform.iOS) {
+                            SettingGroup(title = null) {
+                                SettingItem(title = stringResource(Res.string.preferences_export_title),
+                                    onClick = viewModel::exportSettingsFile)
+                                SettingItem(title = stringResource(Res.string.preferences_restore_title),
+                                    onClick = { settingsImport.launch() })
+                            }
+                        }
                         if (PlatformCapabilities.downloads) {
 
                             SettingGroup(title = stringResource(Res.string.settings_downloads)) {
@@ -1612,6 +1674,13 @@ fun SettingScreen(
                                     smallSubtitle = true,
                                     switch = (downloadWifiOnly to { viewModel.setDownloadWifiOnly(it) }),
                                 )
+                                if (getPlatform() == Platform.iOS) {
+                                    val saveLyrics by remember(viewModel) {
+                                        viewModel.defaultOnSetting(OFFLINE_LYRICS_PREFERENCE)
+                                    }.collectAsStateWithLifecycle(initialValue = true)
+                                    SettingItem(title = stringResource(Res.string.save_offline_lyrics),
+                                        switch = saveLyrics to { viewModel.setQueueSetting(OFFLINE_LYRICS_PREFERENCE, it) })
+                                }
                                 SettingItem(
                                     title = stringResource(Res.string.download_liked),
                                     subtitle = stringResource(Res.string.download_liked_description),

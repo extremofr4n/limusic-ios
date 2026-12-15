@@ -1,5 +1,6 @@
 package com.simohypers.limusic.data.dataStore
 
+import com.simohypers.limusic.domain.data.model.settings.PortablePreferences
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -129,6 +130,25 @@ internal class DataStoreManagerImpl(
         settingsDataStore.data.map { preferences ->
             preferences[stringPreferencesKey(SELECTED_LANGUAGE)] ?: SUPPORTED_LANGUAGE.codes.first()
         }
+
+    override suspend fun exportPreferences(): String =
+        PortablePreferences.encode(settingsDataStore.data.first().asMap().entries
+            .filter { (key, value) -> key.name in PortablePreferences.keys && (value is String || value is Number) }
+            .associate { (key, value) -> key.name to value.toString() })
+
+    override suspend fun restorePreferences(encoded: String): Boolean {
+        val backup = PortablePreferences.decode(encoded) ?: return false
+        settingsDataStore.edit { preferences ->
+            for ((key, value) in backup.values) {
+                when (key) {
+                    in PortablePreferences.integerRanges -> preferences[intPreferencesKey(key)] = value.toInt()
+                    in PortablePreferences.floatRanges -> preferences[floatPreferencesKey(key)] = value.toFloat()
+                    else -> preferences[stringPreferencesKey(key)] = PortablePreferences.storedValue(key, value)
+                }
+            }
+        }
+        return true
+    }
 
     override fun getString(key: String): Flow<String?> =
         settingsDataStore.data.map { preferences ->

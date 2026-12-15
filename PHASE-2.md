@@ -92,6 +92,14 @@ crossfade. The Linux native compilation covers the new Apple lifecycle test, whi
 needs to run in the simulator. The test reopens Room, exercises cancellation and a rejected
 truncated transfer, and validates and leases a real AAC fixture through the production store.
 
+### Physical acceptance of the offline fix
+
+The owner passed all ten offline download tests on iPhone 17 Pro Max running iOS 27
+at `e4aa271f56a41332f69d8b29d669612dba88d4d4`. Individual tracks, albums,
+full playlists, cellular downloads, background transfers, airplane-mode playback and
+download persistence worked. Nearly instant skipping and crossfade also remained
+functional. This commit is the Phase 3 starting point and rollback.
+
 ## Build and verify
 
 1. After approval, open the LiMusic iOS project in Codemagic and select **Start new build**.

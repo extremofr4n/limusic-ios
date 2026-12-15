@@ -32,3 +32,4 @@ sentry.properties
 
 # Built IPAs downloaded from Actions
 /dist/
+/iosApp/.carplay/

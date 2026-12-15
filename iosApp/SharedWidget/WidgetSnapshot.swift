@@ -3,6 +3,7 @@ import Foundation
 struct WidgetSnapshot: Codable {
     static let group = "group.com.simohypers.limusic"
     static let kind = "LimusicNowPlaying"
+    static let accessoryKind = "LimusicLockScreenNowPlaying"
     static let openURL = URL(string: "limusic://widget")!
     static let directory = "NowPlayingWidget"
     static let filename = "widget-now-playing.json"
@@ -16,14 +17,21 @@ struct WidgetSnapshot: Codable {
     let artist: String?
     let artwork: Data?
     let playing: Bool?
+    let position: Double?
+    let duration: Double?
+    let rate: Double?
 
-    init?(title: String?, artist: String?, artwork: Data?, playing: Bool? = nil, date: Date = Date()) {
+    init?(title: String?, artist: String?, artwork: Data?, playing: Bool? = nil, date: Date = Date(),
+          position: Double? = nil, duration: Double? = nil, rate: Double? = nil) {
         guard let title = Self.displayText(title) else { return nil }
         self.version = 1
         self.date = date
         self.title = title
         self.artist = Self.displayText(artist)
         self.playing = playing
+        self.duration = duration.flatMap { $0.isFinite && $0 > 0 && $0 <= 86400 ? $0 : nil }
+        self.position = position.flatMap { $0.isFinite && $0 >= 0 && $0 <= (duration ?? 0) ? $0 : nil }
+        self.rate = rate.flatMap { $0.isFinite && $0 >= 0 && $0 <= 4 ? $0 : nil }
         self.artwork = artwork.flatMap { $0.count <= Self.artworkLimit ? $0 : nil }
     }
 
@@ -33,7 +41,8 @@ struct WidgetSnapshot: Codable {
         guard data.count <= fileLimit,
               let value = try? JSONDecoder().decode(Self.self, from: data),
               value.version == 1, value.date <= now, now < value.expiresAt else { return nil }
-        return Self(title: value.title, artist: value.artist, artwork: value.artwork, playing: value.playing, date: value.date)
+        return Self(title: value.title, artist: value.artist, artwork: value.artwork, playing: value.playing, date: value.date,
+                    position: value.position, duration: value.duration, rate: value.rate)
     }
 
     static func cached(now: Date = Date()) -> WidgetSnapshot? {

@@ -1,5 +1,6 @@
 package com.simohypers.limusic.domain.mediaservice.handler
 
+import com.simohypers.limusic.domain.mediaservice.SavedQueue
 import com.simohypers.limusic.domain.data.entities.NewFormatEntity
 import com.simohypers.limusic.domain.data.entities.SongEntity
 import com.simohypers.limusic.domain.data.model.browse.album.Track
@@ -76,6 +77,10 @@ interface MediaPlayerHandler {
 
     /** What the next [loadMediaItem] plays: the list, where it comes from, and how. */
     fun setQueueData(queueData: QueueData.Data)
+
+    fun snapshotNamedQueue(name: String): SavedQueue?
+
+    fun restoreNamedQueue(queue: SavedQueue): Boolean
 
     fun getCurrentMediaItem(): GenericMediaItem?
 

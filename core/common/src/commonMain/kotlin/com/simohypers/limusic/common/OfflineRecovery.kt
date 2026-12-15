@@ -4,6 +4,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
+const val OFFLINE_LYRICS_PREFERENCE = "ios_offline_lyrics"
+
 /** Owned by the handler's serial dispatcher. No resolution is allowed before restoration. */
 class OfflineRequestState {
     private var restored = false

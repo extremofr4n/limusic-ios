@@ -1,5 +1,20 @@
 package com.simohypers.limusic.ui.screen.library
 
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import com.simohypers.limusic.ui.component.ShareImageSheet
+import kotlin.time.Clock
+import limusic.composeapp.generated.resources.year_recap
+import limusic.composeapp.generated.resources.year_recap_share
+import limusic.composeapp.generated.resources.year_recap_summary
+import limusic.composeapp.generated.resources.year_recap_no_history
+import limusic.composeapp.generated.resources.year_recap_previous
+import limusic.composeapp.generated.resources.year_recap_next
+import limusic.composeapp.generated.resources.year_recap_month_peak
+import limusic.composeapp.generated.resources.year_recap_total_tracks
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -204,6 +219,9 @@ fun StatsScreen(
     val isPlaying by remember { sharedViewModel.controllerState.map { it.isPlaying } }.collectAsStateWithLifecycle(false)
     var chosen by remember { mutableStateOf<Track?>(null) }
 
+    var showRecap by remember { mutableStateOf(false) }
+    if (showRecap) YearRecapSheet(viewModel, ui?.stats?.firstAt) { showRecap = false }
+
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(
             Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).height(64.dp).padding(horizontal = 5.dp),
@@ -218,6 +236,7 @@ fun StatsScreen(
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.weight(1f).padding(start = 8.dp),
             )
+            TextButton(onClick = { showRecap = true }) { Text(stringResource(Res.string.year_recap)) }
         }
         val current = ui
         LazyColumn(Modifier.fillMaxSize()) {
@@ -828,5 +847,81 @@ private fun Empty() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
+    }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun YearRecapSheet(viewModel: StatsViewModel, firstPlay: Long?, onClose: () -> Unit) {
+    val zone = TimeZone.currentSystemDefault()
+    val currentYear = Clock.System.now().toLocalDateTime(zone).year
+    val firstYear = firstPlay?.let { kotlin.time.Instant.fromEpochSeconds(it).toLocalDateTime(zone).year } ?: currentYear
+    var year by remember { mutableStateOf(currentYear) }
+    var share by remember { mutableStateOf(false) }
+    val recap by viewModel.recap.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(year) { viewModel.loadRecap(year) }
+
+    val data = recap?.takeIf { it.year == year }
+    ModalBottomSheet(onDismissRequest = onClose) {
+        Column(Modifier.fillMaxWidth().padding(24.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(enabled = year > firstYear, onClick = { year-- }) { Text(stringResource(Res.string.year_recap_previous)) }
+                Text(year.toString(), style = typo().titleLarge, modifier = Modifier.weight(1f))
+                TextButton(enabled = year < currentYear, onClick = { year++ }) { Text(stringResource(Res.string.year_recap_next)) }
+            }
+            if (data == null) {
+                CenterLoadingBox(Modifier.fillMaxWidth().height(180.dp))
+            } else if (data.seconds <= 0) {
+                Text(stringResource(Res.string.year_recap_no_history), modifier = Modifier.padding(vertical = 32.dp))
+            } else {
+                val pager = rememberPagerState(pageCount = { 3 })
+                HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth()) { page ->
+                    Column(Modifier.fillMaxWidth().height(230.dp).padding(12.dp)) {
+                        when (page) {
+                            0 -> {
+                                Text(listened(data.seconds), style = typo().displaySmall)
+                                Text(stringResource(Res.string.year_recap_summary, data.plays, data.artists))
+                                Text(stringResource(Res.string.year_recap_total_tracks, data.tracks))
+                                data.previousSeconds?.let { Text("${year - 1} · ${listened(it)}") }
+                            }
+                            1 -> {
+                                listOf(
+                                    Res.string.stats_top_songs to data.topTrack,
+                                    Res.string.stats_top_artists to data.topArtist,
+                                    Res.string.stats_top_albums to data.topAlbum,
+                                ).forEach { (label, value) ->
+                                    if (value != null) {
+                                        Text(stringResource(label), style = typo().labelLarge)
+                                        Text(value, style = typo().titleMedium, maxLines = 1)
+                                    }
+                                }
+                            }
+                            else -> {
+                                val peak = data.months.maxOrNull() ?: 0L
+                                val month = data.months.indexOf(peak) + 1
+                                Text(stringResource(Res.string.year_recap_month_peak,
+                                    monthYearName(month, year), listened(peak)))
+                                data.longestDay?.let { Text(fullDateName(it.year, it.month.number, it.dayOfMonth)) }
+                                data.mostActiveHour?.let { Text(localizedHour(it)) }
+                            }
+                        }
+                    }
+                }
+                TextButton(onClick = { share = true }) { Text(stringResource(Res.string.year_recap_share)) }
+            }
+        }
+    }
+    if (share && data != null) {
+        val title = stringResource(Res.string.year_recap)
+        val seed = MaterialTheme.colorScheme.primary
+        ShareImageSheet(title, seed, "limusic-recap-$year", onDismiss = { share = false }) { modifier ->
+            Column(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer).padding(24.dp)) {
+                Text("Limusic · $year", style = typo().headlineMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Text(listened(data.seconds), style = typo().displaySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                data.topArtist?.let { Text(it, color = MaterialTheme.colorScheme.onPrimaryContainer) }
+                data.topTrack?.let { Text(it, color = MaterialTheme.colorScheme.onPrimaryContainer) }
+            }
+        }
     }
 }

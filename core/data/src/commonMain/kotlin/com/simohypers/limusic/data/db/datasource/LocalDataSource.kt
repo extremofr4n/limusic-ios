@@ -110,6 +110,8 @@ internal class LocalDataSource(
 
     suspend fun keptVideoIds() = databaseDao.keptVideoIds()
 
+    suspend fun findLocalTracks(query: String, downloadedOnly: Boolean) = databaseDao.findLocalTracks(query, downloadedOnly)
+
     fun downloadCount(videoIds: List<String>) = databaseDao.downloadCount(videoIds)
 
     fun downloadedVideoIds() = databaseDao.downloadedVideoIds()
@@ -138,7 +140,7 @@ internal class LocalDataSource(
 
     fun listenTimes() = databaseDao.listenTimes()
 
-    suspend fun getSongPlaysSince(since: Long) = databaseDao.getSongPlaysSince(since)
+    suspend fun getSongPlaysSince(since: Long, until: Long) = databaseDao.getSongPlaysSince(since, until)
 
     suspend fun deleteUnfollowedArtists() = databaseDao.deleteUnfollowedArtists()
 

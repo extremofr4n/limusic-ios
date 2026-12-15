@@ -51,17 +51,22 @@ import platform.UIKit.UIViewController
  * synchronously (the normal log writer is asynchronous and loses its tail when the process dies).
  */
 fun MainViewController(): UIViewController {
-    if (!booted) {
-        booted = true
-        installCrashReporter(documentsSubdirectory("logs"))
-        bootFailure = startLimusic()
-    }
+    bootstrapExternalPlayback()
     val failure = bootFailure
     return if (failure == null) {
         ComposeUIViewController { BootContent() }
     } else {
         errorViewController(failure)
     }
+}
+
+fun bootstrapExternalPlayback(): Boolean {
+    if (!booted) {
+        booted = true
+        installCrashReporter(documentsSubdirectory("logs"))
+        bootFailure = startLimusic()
+    }
+    return bootFailure == null
 }
 
 private const val TAG = "Boot"
@@ -217,6 +222,7 @@ fun nativeStartupSucceeded(): Boolean = booted && bootFailure == null
 
 
 /** Shared reachability state for bounded offline playback bookkeeping and retries. */
-fun updateNativeConnectivity(hasNetwork: Boolean) {
-    com.simohypers.limusic.common.Connectivity.update(1L.takeIf { hasNetwork }, validated = hasNetwork)
+fun updateNativeConnectivity(hasNetwork: Boolean, cellular: Boolean) {
+    val network = (if (cellular) 2L else 1L).takeIf { hasNetwork }
+    com.simohypers.limusic.common.Connectivity.update(network, validated = hasNetwork, cellular = cellular)
 }

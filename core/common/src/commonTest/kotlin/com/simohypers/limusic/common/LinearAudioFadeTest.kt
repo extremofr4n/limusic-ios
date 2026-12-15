@@ -32,4 +32,21 @@ class LinearAudioFadeTest {
         assertEquals(0.5f, playbackLoudnessGain(6f, 0), 0.01f)
         assertEquals(0.25f, playbackLoudnessGain(6f, -6), 0.01f)
     }
+    @Test
+    fun measuredOverlapUsesBoundariesAndLoudnessWithoutExceedingBudget() {
+        assertTrue(silenceAwareFadeMs(1.0, 3.0, 0.0) > silenceAwareFadeMs(0.0, 0.0, 0.0))
+        assertTrue(silenceAwareFadeMs(0.0, 0.0, 10.0) < silenceAwareFadeMs(0.0, 0.0, 0.0))
+        assertEquals(7000L, silenceAwareFadeMs(90.0, 90.0, 0.0))
+        assertEquals(0L, silenceAwareFadeMs(Double.NaN, 0.0, 0.0))
+    }
+
+    @Test
+    fun measuredGainStaysBelowUnityAndUsesTheSamplePeak() {
+        assertEquals(1f, measuredTrackGain(-25.0, 0.5, -14.0))
+        assertEquals(0.89f, measuredTrackGain(-25.0, 1.0, -14.0), 0.0001f)
+        assertEquals(0.5012f, measuredTrackGain(-8.0, 0.5, -14.0), 0.0001f)
+        assertEquals(1f, measuredTrackGain(Double.NaN, 0.5, -14.0))
+        assertEquals(0.5012f, taggedReplayGain(-3.0, 0.5, -3), 0.0001f)
+        assertEquals(1f, taggedReplayGain(12.0, 0.5, 0))
+    }
 }

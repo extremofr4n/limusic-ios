@@ -110,3 +110,20 @@ fun createNativePlayerProbe(crossfade: Boolean, nativeQueue: Boolean): NativePla
         override fun close() = probe.close()
     }
 }
+
+interface NativeSignalResult {
+    fun completed(lufs: Double, peak: Double, leading: Double, trailing: Double, track: Double, album: Double)
+}
+
+interface NativeSignalAnalyzer {
+    fun measure(path: String, result: NativeSignalResult)
+}
+
+fun installNativeSignalAnalyzer(analyzer: NativeSignalAnalyzer) {
+    com.simohypers.limusic.data.mediaservice.IosSignalAnalysis.install { path, completion ->
+        analyzer.measure(path, object : NativeSignalResult {
+            override fun completed(lufs: Double, peak: Double, leading: Double, trailing: Double, track: Double, album: Double) =
+                completion(lufs, peak, leading, trailing, track, album)
+        })
+    }
+}

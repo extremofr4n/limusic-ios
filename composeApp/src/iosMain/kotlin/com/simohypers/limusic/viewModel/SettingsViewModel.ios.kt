@@ -33,9 +33,19 @@ actual suspend fun restoreNative(
     Logger.w("BackupRestore", "Restore is not implemented on iOS yet")
 }
 
-actual suspend fun readPickedFile(uri: Uri): ByteArray =
+actual suspend fun readPickedFile(uri: Uri, maxBytes: Int?): ByteArray =
     withContext(Dispatchers.Default) {
-        FileSystem.SYSTEM.read(filePathOf(uri.toString()).toPath()) { readByteArray() }
+        val path = filePathOf(uri.toString()).toPath()
+        val files = FileSystem.SYSTEM
+        if (maxBytes != null) require((files.metadata(path).size ?: Long.MAX_VALUE) <= maxBytes)
+        files.read(path) {
+            if (maxBytes == null) readByteArray()
+            else {
+                val measured = files.metadata(path).size ?: error("Unknown document size")
+                require(measured <= maxBytes)
+                readByteArray(measured).also { require(exhausted()) }
+            }
+        }
     }
 
 actual suspend fun backupNative(

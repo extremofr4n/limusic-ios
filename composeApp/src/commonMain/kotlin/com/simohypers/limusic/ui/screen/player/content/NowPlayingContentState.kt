@@ -137,6 +137,8 @@ class NowPlayingContentState(
     val isShort: Boolean = false,
     /** Dynamic shuffle lined the playing track up: a sparkle by its title. */
     val suggested: Boolean = false,
+    val artworkGestures: Boolean = true,
+    val artworkHaptics: Boolean = true,
 )
 
 /**

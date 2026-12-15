@@ -2,6 +2,8 @@
 
 package com.simohypers.limusic.data.mediaservice
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import com.simohypers.limusic.common.*
 import com.simohypers.limusic.data.io.iosDirectory
 import com.simohypers.limusic.data.io.iosDocumentsDir
@@ -118,6 +120,35 @@ internal object IosOfflineStore {
             path.toString()
         }.getOrNull()
     }
+    @Serializable
+    private data class SignalReceipt(val version: Int = 1, val identity: String, val measurement: SignalMeasurement)
+
+    fun analysisIdentity(id: String): String? = guarded {
+        runCatching { fs.read(file(id, "receipt")) { readUtf8() } }.getOrNull()
+    }
+
+    fun signalMeasurement(id: String): SignalMeasurement? = guarded {
+        val identity = analysisIdentity(id) ?: return@guarded null
+        runCatching {
+            val sidecar = file(id, "signal.json")
+            require((fs.metadata(sidecar).size ?: 0L) in 1..8192)
+            Json.decodeFromString<SignalReceipt>(fs.read(sidecar) { readUtf8() })
+                .takeIf { it.version == 1 && it.identity == identity && it.measurement.isValid() }
+                ?.measurement
+        }.getOrNull()
+    }
+
+    fun storeSignalMeasurement(id: String, identity: String, measurement: SignalMeasurement) = guarded {
+        if (analysisIdentity(id) != identity || !measurement.isValid()) return@guarded
+        val temporary = file(id, "signal.tmp")
+        try {
+            fs.write(temporary) { writeUtf8(Json.encodeToString(SignalReceipt(identity = identity, measurement = measurement))) }
+            fs.atomicMove(temporary, file(id, "signal.json"))
+        } finally {
+            fs.delete(temporary, mustExist = false)
+        }
+    }
+
     fun pathFor(id: String): String? = guarded {
         if (!isSafeOfflineId(id)) return@guarded null
         tryMigrateLegacy(id)
@@ -217,7 +248,7 @@ internal object IosOfflineStore {
         require(isSafeOfflineId(id))
         audioRevision.value++
         fs.delete(legacyRoot / "$id.m4a", mustExist = false)
-        listOf("legacy-migration", "pending", "pending.tmp", "receipt", "receipt.tmp", "part", "transfer.m4a", "m4a", "art", "art.url", "art.tmp", "art.url.tmp")
+        listOf("legacy-migration", "pending", "pending.tmp", "receipt", "receipt.tmp", "part", "transfer.m4a", "m4a", "signal.json", "signal.tmp", "art", "art.url", "art.tmp", "art.url.tmp")
             .forEach { fs.delete(file(id, it), mustExist = false) }
         refreshArtwork()
     }

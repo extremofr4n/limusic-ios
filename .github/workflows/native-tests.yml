@@ -6,7 +6,7 @@ name: Native DSP tests
 on:
   push:
     # Integration candidates use the manually approved Codemagic workflows.
-    branches-ignore: [integration/upstream-next, integration/phase-2]
+    branches-ignore: [integration/upstream-next, integration/phase-2, integration/phase-3]
     paths:
       - "iosApp/Limusic/Audio/**"
       - "scripts/tests/**"
@@ -23,14 +23,14 @@ permissions:
 
 jobs:
   equalizer-dsp:
-    if: github.event_name != 'pull_request' || github.head_ref != 'integration/phase-2' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !contains(fromJSON('["integration/phase-2","integration/phase-3"]'), github.head_ref) || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
       - name: Ten-band curve, preamp and smoothing
-        run: python3 scripts/tests/test_equalizer_dsp.py -v
+        run: python3 -m unittest discover -s scripts/tests -p "test_*_dsp.py" -v
 
       - name: Sanitizer loop over extreme curves
         run: |

@@ -22,3 +22,32 @@ fun playbackLoudnessGain(relativeLoudnessDb: Float?, targetOffsetDb: Int): Float
     val changeDb = (targetOffsetDb.coerceIn(-12, 0) - relativeLoudnessDb).coerceIn(-24f, 0f)
     return 10f.pow(changeDb / 20f)
 }
+
+
+/** Adapts the overlap to measured boundary silence and loudness. No tempo or beat alignment. */
+fun silenceAwareFadeMs(
+    leadingSeconds: Double,
+    trailingSeconds: Double,
+    loudnessDifference: Double,
+): Long {
+    if (!leadingSeconds.isFinite() || !trailingSeconds.isFinite() || !loudnessDifference.isFinite()) return 0
+    val quietMs = (leadingSeconds.coerceIn(0.0, 3.0) + trailingSeconds.coerceIn(0.0, 4.0)) * 1000
+    val bodyMs = if (loudnessDifference < 5.0) 2300 else 900
+    return (quietMs + bodyMs).toLong().coerceIn(800, 7000)
+}
+
+/** A conservative integrated-loudness gain. Positive gain is deferred to a true-peak limiter. */
+fun measuredTrackGain(lufs: Double, samplePeak: Double, targetLufs: Double): Float {
+    if (lufs !in -70.0..12.0 || samplePeak !in 0.0001..2.0 || !targetLufs.isFinite()) return 1f
+    val db = (targetLufs - lufs).coerceIn(-36.0, 0.0)
+    val peakLimit = 0.89 / samplePeak
+    return minOf(kotlin.math.exp(db * kotlin.math.ln(10.0) / 20.0), peakLimit).toFloat().coerceIn(0f, 1f)
+}
+
+
+/** ReplayGain tags already encode the gain relative to their mastering reference. */
+fun taggedReplayGain(gainDb: Double, samplePeak: Double, targetOffset: Int): Float {
+    if (gainDb !in -36.0..36.0 || samplePeak !in 0.0001..2.0) return 1f
+    val attenuation = (gainDb + targetOffset.coerceIn(-12, 0)).coerceIn(-36.0, 0.0)
+    return minOf(kotlin.math.exp(attenuation * kotlin.math.ln(10.0) / 20.0), 0.89 / samplePeak).toFloat().coerceIn(0f, 1f)
+}

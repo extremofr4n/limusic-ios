@@ -2,6 +2,7 @@
 
 package com.simohypers.limusic.ui.screen.player
 
+import com.simohypers.limusic.expect.playControlHaptic
 import androidx.compose.animation.Animatable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -723,8 +724,12 @@ fun NowPlayingScreenContent(
     // ponytail: one height for all three styles, scaled by the font size because their controls
     // grow with it and the cover takes the cut. Raise it if a style still overflows.
     val isShort = getScreenSizeInfo().hDP < SHORT_WINDOW_DP * LocalDensity.current.fontScale
+    val artworkGestures by sharedViewModel.artworkGestures.collectAsStateWithLifecycle()
+    val artworkHaptics by sharedViewModel.playerHaptics.collectAsStateWithLifecycle()
     val state =
         NowPlayingContentState(
+            artworkGestures = artworkGestures,
+            artworkHaptics = artworkHaptics,
             screenData = screenDataState,
             controllerState = controllerState,
             timelineState = timelineState,
@@ -820,7 +825,10 @@ fun NowPlayingScreenContent(
             },
             onDismiss = onDismiss,
             onToolbarVisibilityChange = { shouldShowToolbar = it },
-            onMoveQueueItem = { from, to -> mediaPlayerHandler.moveInQueue(from, to) },
+            onMoveQueueItem = { from, to ->
+                if (artworkHaptics) playControlHaptic(selection = true)
+                mediaPlayerHandler.moveInQueue(from, to)
+            },
             onRemoveQueueItem = { index, videoId ->
                 mediaPlayerHandler.removeFromQueueIfStillThere(index, videoId)
             },

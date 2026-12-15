@@ -321,7 +321,7 @@ fun NowPlayingContentSpotify(
                             .height(screenInfo.hDP.dp)
                             .fillMaxWidth(),
                     beyondViewportPageCount = 1,
-                    userScrollEnabled = !isRepeatOne && state.artworkQueue.isNotEmpty(),
+                    userScrollEnabled = state.artworkGestures && !isRepeatOne && state.artworkQueue.isNotEmpty(),
                     key = { idx ->
                         val vid = state.artworkQueue.getOrNull(idx)?.videoId.orEmpty()
                         "artwork_${vid}_$idx"

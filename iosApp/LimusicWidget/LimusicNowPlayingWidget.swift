@@ -91,10 +91,89 @@ private struct NowPlayingView: View {
     }
 }
 
+private struct LockScreenNowPlayingView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: NowPlayingEntry
+
+    var body: some View {
+        Group {
+            switch family {
+            case .accessoryCircular:
+                ZStack {
+                    AccessoryWidgetBackground()
+                    if #available(iOS 17.0, *), let playing = entry.snapshot?.playing {
+                        Button(intent: NowPlayingTransportIntent(playing ? .pause : .play)) {
+                            Image(systemName: playing ? "pause.fill" : "play.fill")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(playing ? Text("Pause") : Text("Play"))
+                    } else {
+                        Image(systemName: entry.snapshot?.playing == true ? "waveform" : "music.note")
+                    }
+                }
+            case .accessoryInline:
+                if let snapshot = entry.snapshot {
+                    Label(snapshot.title, systemImage: snapshot.playing == true ? "waveform" : "music.note")
+                        .privacySensitive()
+                } else {
+                    Label("Limusic", systemImage: "music.note")
+                }
+            default:
+                HStack(spacing: 5) {
+                    if let data = entry.snapshot?.artwork, let image = UIImage(data: data) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: 26, height: 26).clipped().privacySensitive().accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(entry.snapshot?.title ?? "Limusic").font(.headline).lineLimit(1).privacySensitive()
+                        if let artist = entry.snapshot?.artist {
+                            Text(artist).font(.caption).lineLimit(1).privacySensitive()
+                        }
+                        if let snapshot = entry.snapshot, let position = snapshot.position, let duration = snapshot.duration {
+                            if snapshot.playing == true, let rate = snapshot.rate, rate > 0, rate <= 4 {
+                                let start = snapshot.date.addingTimeInterval(-position / rate)
+                                ProgressView(timerInterval: start...start.addingTimeInterval(duration / rate), countsDown: false)
+                                    .labelsHidden().privacySensitive()
+                            } else {
+                                ProgressView(value: position, total: duration).labelsHidden().privacySensitive()
+                            }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if #available(iOS 17.0, *), let playing = entry.snapshot?.playing {
+                        Button(intent: NowPlayingTransportIntent(playing ? .pause : .play)) {
+                            Image(systemName: playing ? "pause.fill" : "play.fill")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(playing ? Text("Pause") : Text("Play"))
+                    }
+                }
+            }
+        }
+        .widgetURL(WidgetSnapshot.openURL)
+    }
+}
+
+struct LockScreenNowPlayingWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: WidgetSnapshot.accessoryKind, provider: NowPlayingProvider()) { entry in
+            if #available(iOS 17.0, *) {
+                LockScreenNowPlayingView(entry: entry).containerBackground(.clear, for: .widget)
+            } else {
+                LockScreenNowPlayingView(entry: entry)
+            }
+        }
+        .configurationDisplayName("Limusic on Lock Screen")
+        .description("See your current track and control playback.")
+        .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline])
+    }
+}
+
 @main
 struct LimusicWidgetBundle: WidgetBundle {
     var body: some Widget {
         LimusicNowPlayingWidget()
+        LockScreenNowPlayingWidget()
         if #available(iOS 16.1, *) {
             NowPlayingLiveActivity()
         }

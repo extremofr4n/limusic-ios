@@ -65,7 +65,7 @@ with open(sys.argv[1]) as log:
     if "Limusic" not in project["schemes"]:
         raise SystemExit("Generated project is missing the Limusic scheme")
 PY_PROJECT
-run_logged 30 "$output_dir/portable-dsp.log" python3 -m unittest discover -s scripts/tests -p test_equalizer_dsp.py
+run_logged 30 "$output_dir/portable-dsp.log" python3 -m unittest discover -s scripts/tests -p "test_*_dsp.py"
 run_logged 60 "$output_dir/widget-foundation-compile.log" swiftc \
     iosApp/SharedWidget/WidgetSnapshot.swift iosApp/SharedWidget/WidgetReloadGate.swift \
     iosApp/WidgetTests/WidgetSnapshotChecks.swift -o "$output_dir/widget-checks"
