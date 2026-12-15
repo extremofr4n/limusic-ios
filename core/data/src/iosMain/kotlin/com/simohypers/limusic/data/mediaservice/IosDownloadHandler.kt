@@ -170,7 +170,7 @@ internal class IosDownloadHandler(
                 .filterNotNull().lastOrNull()
             val format = streams.getNewFormat(id).first()
             require(url?.startsWith("https://") == true && format?.mimeType?.contains("mp4") == true)
-            val bytes = requireNotNull(format?.contentLength).also { require(it > 0) }
+            val bytes = requireNotNull(format.contentLength).also { require(it > 0) }
             val wifiOnly = settings.downloadWifiOnly.first() == "TRUE"
             if (!restoration.awaitReady()) return
             stateLock.withLock {

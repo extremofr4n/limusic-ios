@@ -2,12 +2,10 @@
 import AVFoundation
 import Foundation
 import XCTest
-@testable import Limusic
 
 final class AudioRenderingPreflightTests: XCTestCase {
     @MainActor func testLocalFixtureRendersWithoutLimusicAudioCode() async throws {
         continueAfterFailure = false
-        assertIsolatedAudioHost()
         let url = try audioFixture()
         defer { try? FileManager.default.removeItem(at: url) }
         let file = try AVAudioFile(forReading: url)
@@ -46,8 +44,10 @@ final class AudioRenderingPreflightTests: XCTestCase {
             player.pause()
             player.replaceCurrentItem(with: nil)
         }
-        player.play()
+        markPreflightStage("\(stage)_play_call")
         let deadline = ContinuousClock.now + .seconds(5)
+        player.play()
+        markPreflightStage("\(stage)_play_returned")
         while ContinuousClock.now < deadline {
             if item.status == .failed || player.status == .failed || (tap?.sourceStatus ?? 0) != 0 { break }
             if player.timeControlStatus == .playing && player.currentTime().seconds >= 0.15 &&
@@ -71,30 +71,4 @@ final class AudioRenderingPreflightTests: XCTestCase {
     private func markPreflightStage(_ stage: String) {
         FileHandle.standardError.write(Data("LiMusic preflight stage=\(stage) started\n".utf8))
     }
-}
-
-@MainActor func assertIsolatedAudioHost(file: StaticString = #filePath, line: UInt = #line) {
-    XCTAssertTrue(LimusicApp.isAudioTestHost, "Audio test host environment was not applied", file: file, line: line)
-}
-
-@MainActor func activateFixturePlaybackSession() throws {
-    let session = AVAudioSession.sharedInstance()
-    logAudioSession("before activation")
-    do {
-        try session.setCategory(.playback, mode: .default, options: [])
-        try session.setActive(true)
-    } catch {
-        let error = error as NSError
-        logAudioSession("session setup failed domain=\(error.domain) code=\(error.code)")
-        throw error
-    }
-    logAudioSession("after activation")
-}
-
-@MainActor func logAudioSession(_ stage: String) {
-    let session = AVAudioSession.sharedInstance()
-    let outputs = session.currentRoute.outputs.map { "\($0.portType.rawValue):\($0.portName)" }
-    print("Audio \(stage) category=\(session.category.rawValue) mode=\(session.mode.rawValue) "
-        + "outputs=\(outputs) rate=\(session.sampleRate) bufferSeconds=\(session.ioBufferDuration) "
-        + "channels=\(session.outputNumberOfChannels) outputLatency=\(session.outputLatency)")
 }

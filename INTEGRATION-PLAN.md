@@ -50,59 +50,26 @@ VM image exposes a working CoreAudio output to an unattended simulator.
 The failed run is an infrastructure suspect. The exact runner's rendering
 capability and the cause of the HAL startup failures remain unverified.
 
-The preflight uses a deterministic local 48 kHz mono PCM tone and two
-independent AVPlayer checks in an isolated XCTest host. It checks the explicit
-playback session setup, output route and bare player clock. A second player must
-advance and deliver at least 1,024 frames through a test-only passthrough tap.
-Each playback check permits five seconds, and a 60-second subprocess deadline
-also covers test launch and any synchronous AVFoundation startup stalls.
-Separate artifacts include the host audio inventory, host and simulator
-CoreAudio logs, the session snapshots around activation and playback, and the
-test result bundle. Successful PCM callbacks verify the simulator render path
-for this fixture. Physical audibility and AirPlay still require device evidence.
+The independent `AudioPreflight` Xcode scheme builds a lightweight hosted
+XCTest bundle before Gradle. It uses a deterministic 48 kHz mono PCM tone,
+checks explicit session setup and its output route, then requires a plain
+AVPlayer clock and at least 1,024 frames through a test-only passthrough tap.
+Each clock check permits five seconds. The subprocess deadline also covers
+blocking calls and test launch. Full validation stops before Kotlin compilation
+if the probe fails, times out or has no usable test evidence.
 
-On a local Mac with the test products already built, use
-`TEST_RUNNER_LIMUSIC_AUDIO_TEST_HOST=1 xcodebuild ... -only-testing:IntegratedNativeTests/AudioRenderingPreflightTests test-without-building`
-with the project's Limusic scheme and selected simulator destination. Use the same
-environment for the two render suites. Run startup, offline and widget test
-invocations with the normal app host.
+The manual `integrated-development-unverified` workflow compiles the same app,
+widget and all test bundles. It runs the early probe for diagnostics and
+records the outcome. The app EQ and crossfade rendering suites stay
+`not_run` in this workflow. Kotlin native tests, startup, offline completion,
+the DSP checks, widgets and packaging remain required. It does not depend on
+a particular HAL log message.
 
-- If setup fails or the plain player cannot advance on an output route and
-  the HAL failure recurs, report simulator audio infrastructure as blocked on
-  that image. Give Codemagic the build/image/runtime identifiers and ask
-  whether CoreAudio output is supported for the unattended session, including
-  whether a GUI session or different image is required.
-- If plain playback advances and the passthrough tap fails, investigate
-  simulator MediaToolbox tap support and its error separately from routing.
-- If both checks pass, the EQ and crossfade suites run with their existing
-  PCM/overlap/seek/handoff assertions. A failure at that point requires
-  investigation of the feature or its test fixture.
-- A failed, missing or timed-out preflight records both dependent suites as
-  `not_run` and fails the normal IPA gate. The frequency-response and other
-  feature suites still run. Neither a test that did not run nor an absent
-  result bundle can count as a pass.
-
-The manual `integrated-device-validation-unverified` workflow takes the Codemagic
-build ID or support ticket for an already investigated host audio blocker. Its
-own preflight must reproduce a session activation or plain AVPlayer failure
-with a matching CoreAudio startup timeout in the runner logs. A bounded hang
-needs the last preflight stage marker and the same HAL evidence. A launch or
-fixture error, tap-only failure, passing preflight, or timeout without that
-evidence blocks the workflow.
-
-The workflow compiles the simulator app and all Swift test bundles, runs the
-same Kotlin, startup, offline, DSP, widget, AirPlay picker and romaji gates, and
-builds the same Debug arm64 iPhone app and widget as `integrated-native`.
-It verifies both executable architectures, minimum OS, widget embedding and ZIP
-integrity. Its separate output contains the unsigned
-`Limusic-device-validation-UNVERIFIED-<short-sha>.ipa`, source SHA and checksum.
-`UNVERIFIED.txt` records the failed or timed-out preflight and both render
-suites as `not_run`, including the crossfade/standby tests. Physical acceptance
-remains pending. Only `integrated-native` can write `SUCCESS.txt`.
-
-The unverified IPA contains the same six features and playback changes. Sign
-it and the widget with matching App Group entitlements for device acceptance.
-The audio preflight and both workflows require a separately approved hosted run.
+The development output includes `Limusic-development-UNVERIFIED-<short-sha>.ipa`,
+an SHA-256 checksum and a manifest requiring physical iPhone acceptance. Only
+`integrated-native` can write `SUCCESS.txt`. The two workflows stay manual and
+require separate approval to run. The [reliability audit](ci/apple/INTEGRATED-RELIABILITY.md)
+records the previous artifacts, timing and cache evidence.
 
 ### One signed device acceptance pass
 

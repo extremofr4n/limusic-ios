@@ -159,19 +159,6 @@ final class CrossfadeTests: XCTestCase {
     }
 }
 
-func audioFixture() throws -> URL {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
-    let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1))
-    let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 192000))
-    buffer.frameLength = 192000
-    let samples = try XCTUnwrap(buffer.floatChannelData)[0]
-    for i in 0..<192000 { samples[i] = Float(0.05 * sin(2 * .pi * 1000 * Double(i) / 48000)) }
-    let file = try AVAudioFile(forWriting: url, settings: format.settings)
-    do {
-        try file.write(from: buffer)
-    } catch {
-        try? FileManager.default.removeItem(at: url)
-        throw error
-    }
-    return url
+@MainActor func assertIsolatedAudioHost(file: StaticString = #filePath, line: UInt = #line) {
+    XCTAssertTrue(LimusicApp.isAudioTestHost, "Audio test host environment was not applied", file: file, line: line)
 }

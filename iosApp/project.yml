@@ -97,19 +97,47 @@ targets:
     platform: iOS
     sources:
       - path: IntegrationTests
+      - path: AudioTestSupport
     dependencies:
       - target: Limusic
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+        FRAMEWORK_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/../composeApp/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
+  AudioPreflightHost:
+    type: application
+    platform: iOS
+    sources: [AudioPreflightHost]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.simohypers.limusic.audio-preflight
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        CODE_SIGNING_ALLOWED: NO
+  AudioPreflightTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [AudioPreflightTests, AudioTestSupport]
+    dependencies:
+      - target: AudioPreflightHost
       - sdk: MediaToolbox.framework
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGNING_ALLOWED: NO
         CLANG_ENABLE_OBJC_ARC: YES
-        SWIFT_OBJC_BRIDGING_HEADER: IntegrationTests/AudioPreflightTap.h
-        FRAMEWORK_SEARCH_PATHS:
-          - "$(inherited)"
-          - "$(SRCROOT)/../composeApp/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
+        SWIFT_OBJC_BRIDGING_HEADER: AudioPreflightTests/AudioPreflightTap.h
 schemes:
+  AudioPreflight:
+    build:
+      targets:
+        AudioPreflightHost: all
+    test:
+      targets: [AudioPreflightTests]
   Limusic:
     build:
       targets:

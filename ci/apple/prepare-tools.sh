@@ -9,7 +9,18 @@ if ! java -version 2>&1 | grep -Eq 'version "21([.]|")'; then
     exit 1
 fi
 xcodebuild -version
-xcrun --find swiftc
+for tool in swiftc simctl xcresulttool lipo; do
+    xcrun --find "$tool"
+done
+for sdk in iphoneos iphonesimulator; do
+    xcrun --sdk "$sdk" --show-sdk-path
+done
+for tool in python3 zip unzip shasum ditto; do
+    if ! command -v "$tool"; then
+        printf 'Missing required macOS build tool: %s\n' "$tool" >&2
+        exit 1
+    fi
+done
 export HOMEBREW_NO_AUTO_UPDATE=1
 if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
 xcodegen --version

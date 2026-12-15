@@ -14,7 +14,7 @@ workflows:
     cache: &native_cache
       cache_paths:
         - ~/.gradle/wrapper/dists
-        - ~/.gradle/caches/modules-2/files-2.1
+        - ~/.gradle/caches/modules-2
         - ~/.konan/dependencies
         - ~/.konan/kotlin-native-prebuilt-macos-aarch64-2.4.20
     scripts:
@@ -23,54 +23,53 @@ workflows:
         script: python3 ci/apple/validation.py no-active extremofr4n/limusic-ios
       - &prepare_native_tools
         name: Prepare native tools
-        script: bash ci/apple/prepare-tools.sh
+        script: python3 ci/apple/bounded_command.py 180 bash ci/apple/prepare-tools.sh
       - name: Test all integrated features then package one IPA
         script: bash ci/apple/validate_integrated.sh "$CM_BUILD_DIR"
     artifacts:
       - /tmp/limusic-integrated-artifacts/*.txt
       - /tmp/limusic-integrated-artifacts/*.json
       - /tmp/limusic-integrated-artifacts/*.log
+      - /tmp/limusic-integrated-artifacts/*.tsv
       - /tmp/limusic-integrated-artifacts/*.ipa
       - /tmp/limusic-integrated-artifacts/common/**
       - /tmp/limusic-integrated-artifacts/airplay/**
       - /tmp/limusic-integrated-artifacts/romaji/**
       - /tmp/limusic-integrated-artifacts/offline/**
       - /tmp/limusic-integrated-artifacts/swift-features/**
+      - /tmp/limusic-integrated-artifacts/audio-preflight/**
       - core/common/build/test-results/iosSimulatorArm64Test/**
       - core/domain/build/test-results/iosSimulatorArm64Test/**
       - core/service/lyricsService/build/test-results/iosSimulatorArm64Test/**
       - core/data/build/test-results/iosSimulatorArm64Test/**
       - composeApp/build/test-results/iosSimulatorArm64Test/**
 
-  integrated-device-validation-unverified:
-    name: LiMusic UNVERIFIED unsigned device-validation candidate
+  integrated-development-unverified:
+    name: LiMusic UNVERIFIED unsigned development IPA
     instance_type: mac_mini_m2
     max_build_duration: 90
-    inputs:
-      host_audio_blocker:
-        description: Codemagic build ID or support ticket confirming simulator playback is unavailable
-        type: string
     environment:
       <<: *native_environment
       vars:
-        LIMUSIC_NATIVE_OUTPUT: /tmp/limusic-device-validation-artifacts
-        LIMUSIC_HOST_AUDIO_BLOCKER: '${{ inputs.host_audio_blocker }}'
+        LIMUSIC_NATIVE_OUTPUT: /tmp/limusic-development-artifacts
     cache: *native_cache
     scripts:
       - *no_active_build
       - *prepare_native_tools
-      - name: Verify the host blocker and package an UNVERIFIED unsigned IPA
-        script: bash ci/apple/validate_integrated.sh "$CM_BUILD_DIR" device-validation-unverified
+      - name: Test non-rendering features and package an UNVERIFIED unsigned IPA
+        script: bash ci/apple/validate_integrated.sh "$CM_BUILD_DIR" development
     artifacts:
-      - /tmp/limusic-device-validation-artifacts/*.txt
-      - /tmp/limusic-device-validation-artifacts/*.json
-      - /tmp/limusic-device-validation-artifacts/*.log
-      - /tmp/limusic-device-validation-artifacts/*-UNVERIFIED-*.ipa
-      - /tmp/limusic-device-validation-artifacts/common/**
-      - /tmp/limusic-device-validation-artifacts/airplay/**
-      - /tmp/limusic-device-validation-artifacts/romaji/**
-      - /tmp/limusic-device-validation-artifacts/offline/**
-      - /tmp/limusic-device-validation-artifacts/swift-features/**
+      - /tmp/limusic-development-artifacts/*.txt
+      - /tmp/limusic-development-artifacts/*.json
+      - /tmp/limusic-development-artifacts/*.log
+      - /tmp/limusic-development-artifacts/*.tsv
+      - /tmp/limusic-development-artifacts/*-UNVERIFIED-*.ipa
+      - /tmp/limusic-development-artifacts/common/**
+      - /tmp/limusic-development-artifacts/airplay/**
+      - /tmp/limusic-development-artifacts/romaji/**
+      - /tmp/limusic-development-artifacts/offline/**
+      - /tmp/limusic-development-artifacts/swift-features/**
+      - /tmp/limusic-development-artifacts/audio-preflight/**
       - core/common/build/test-results/iosSimulatorArm64Test/**
       - core/domain/build/test-results/iosSimulatorArm64Test/**
       - core/service/lyricsService/build/test-results/iosSimulatorArm64Test/**

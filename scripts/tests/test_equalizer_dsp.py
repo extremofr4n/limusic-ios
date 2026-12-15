@@ -1,6 +1,7 @@
-"""Runs the actual portable native DSP with a Linux C compiler; no Apple audio claims."""
+"""Exercise the portable DSP without a platform audio session."""
 import ctypes as c
 import math
+import platform
 from pathlib import Path
 import subprocess
 import tempfile
@@ -11,8 +12,9 @@ class DSPTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp=tempfile.TemporaryDirectory()
-        path=Path(cls.tmp.name)/'eq.so'
-        subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-shared','-fPIC',
+        mac = platform.system() == 'Darwin'
+        path = Path(cls.tmp.name) / ('eq.dylib' if mac else 'eq.so')
+        subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-dynamiclib' if mac else '-shared','-fPIC',
                         str(ROOT/'iosApp/Limusic/Audio/LiEqualizerDSP.c'),'-lm','-o',str(path)],check=True)
         cls.lib=c.CDLL(str(path))
         for name in ('LiEQCreate',): getattr(cls.lib,name).restype=c.c_void_p

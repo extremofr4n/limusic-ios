@@ -22,6 +22,8 @@ class PreparationTests(unittest.TestCase):
         self.tool('java', 'echo \'openjdk version "21.0.1"\' >&2')
         self.tool('xcodebuild', 'echo "Xcode 26.0.1"')
         self.tool('xcrun', 'echo /fixture/swiftc')
+        for tool in ('python3', 'zip', 'unzip', 'shasum', 'ditto'):
+            self.tool(tool, ':')
         self.tool('xcodegen', 'echo "Version: fixture"')
         self.tool('sdkmanager', 'touch "$SDK_MARKER"; exit 99')
 
@@ -69,6 +71,13 @@ class PreparationTests(unittest.TestCase):
     def test_missing_apple_tool_remains_a_failure(self):
         self.tool('xcrun', 'exit 1')
         self.assertNotEqual(self.prepare().returncode, 0)
+
+    def test_missing_simulator_sdk_fails_before_installing_tools(self):
+        (self.bin / 'xcodegen').unlink()
+        self.tool('xcrun', 'if [ "$1" = --sdk ] && [ "$2" = iphonesimulator ]; then exit 1; fi')
+        self.tool('brew', 'touch "$SDK_MARKER"')
+        self.assertNotEqual(self.prepare().returncode, 0)
+        self.assertFalse(Path(self.environment['SDK_MARKER']).exists())
 
     def test_xcodegen_installed_only_when_missing_without_brew_auto_update(self):
         (self.bin / 'xcodegen').unlink()

@@ -17,6 +17,7 @@ import com.simohypers.limusic.domain.data.player.GenericMediaItem
 import com.simohypers.limusic.domain.data.player.GenericPlaybackParameters
 import com.simohypers.limusic.domain.data.player.HlsAudioFallbacks
 import com.simohypers.limusic.domain.data.player.LiveStreamRegistry
+import com.simohypers.limusic.domain.data.player.PlaybackRefusals
 import com.simohypers.limusic.domain.data.player.PlayerConstants
 import com.simohypers.limusic.domain.data.player.PlayerError
 import com.simohypers.limusic.domain.extension.now
@@ -664,7 +665,13 @@ internal class AvPlayerMediaPlayer(
                         local != null -> ResolvedSource(local, "local")
                         warmingStream != null -> {
                             val warmed = warmingStream.await()
-                            if (warmed != null && !warmed.canStart()) resolveUri(item) else warmed
+                            when {
+                                warmed?.canStart() == true -> warmed
+                                warmed == null && (PlaybackRefusals.blocked.value != null ||
+                                    PlaybackRefusals.reasonFor(item.mediaId) != null) -> null
+                                // The standby request may have lost connectivity before the user tapped Next.
+                                else -> resolveUri(item)
+                            }
                         }
                         else -> resolveUri(item)
                     }
