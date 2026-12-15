@@ -2,6 +2,7 @@
 """Fail-closed, individual evidence from one integrated compile/test invocation."""
 import json
 from pathlib import Path
+import plistlib
 import shutil
 import sys
 import re
@@ -41,8 +42,19 @@ def source_policy(source):
         raise ValueError('iOS16, native tests and widget extension are required')
 
 
+def verify_widget_plist(path):
+    with path.open('rb') as file:
+        info = plistlib.load(file)
+    name = info.get('CFBundleName')
+    if not isinstance(name, str) or not name.strip() or '$(' in name or '${' in name:
+        raise ValueError(f'{path}: widget CFBundleName must be a non-empty, resolved string')
+    if info.get('NSExtension', {}).get('NSExtensionPointIdentifier') != 'com.apple.widgetkit-extension':
+        raise ValueError(f'{path}: expected a WidgetKit extension')
+
+
 if __name__=='__main__':
     try:
         if sys.argv[1]=='source': source_policy(Path(sys.argv[2]))
+        elif sys.argv[1]=='widget-plist': verify_widget_plist(Path(sys.argv[2]))
         else: verify(Path(sys.argv[2]),Path(sys.argv[3]))
-    except (ValueError, KeyError) as error: sys.exit(str(error))
+    except (ValueError, KeyError, OSError, plistlib.InvalidFileException) as error: sys.exit(str(error))

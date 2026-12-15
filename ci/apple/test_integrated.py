@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import plistlib
 import tempfile
 import unittest
 import verify_integrated as v
@@ -7,6 +8,24 @@ import swift_feature_results as s
 
 
 class IntegratedTests(unittest.TestCase):
+    def test_processed_widget_plist_requires_resolved_bundle_name(self):
+        source = v.ROOT.parents[1] / 'iosApp' / 'LimusicWidget' / 'Info.plist'
+        info = plistlib.loads(source.read_bytes())
+        self.assertEqual(info['CFBundleName'], '$(PRODUCT_NAME)')
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'Info.plist'
+            for name in ('', ' ', '$(PRODUCT_NAME)', '${PRODUCT_NAME}', 42):
+                with self.subTest(name=name):
+                    path.write_bytes(plistlib.dumps(dict(info, CFBundleName=name), fmt=plistlib.FMT_BINARY))
+                    with self.assertRaisesRegex(ValueError, 'CFBundleName'):
+                        v.verify_widget_plist(path)
+            info.pop('CFBundleName')
+            path.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
+            with self.assertRaisesRegex(ValueError, 'CFBundleName'):
+                v.verify_widget_plist(path)
+            path.write_bytes(plistlib.dumps(dict(info, CFBundleName='LimusicWidget'), fmt=plistlib.FMT_BINARY))
+            v.verify_widget_plist(path)
+
     def test_all_features_must_be_enabled(self):
         source=Path(__file__).resolve().parents[2]
         v.source_policy(source)

@@ -53,6 +53,8 @@ xcodebuild -project iosApp/Limusic.xcodeproj -scheme Limusic -configuration Debu
     -destination "platform=iOS Simulator,id=$simulator" -derivedDataPath "$output_dir/simulator-build" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build-for-testing \
     2>&1 | tee "$output_dir/xcode-test-build.log"
+sim_app="$output_dir/simulator-build/Build/Products/Debug-iphonesimulator/Limusic.app"
+python3 "$pipeline_dir/verify_integrated.py" widget-plist "$sim_app/PlugIns/LimusicWidget.appex/Info.plist"
 python3 "$pipeline_dir/swift_feature_results.py" plan "$output_dir/swift-test-plan.txt"
 test -s "$output_dir/swift-test-plan.txt"
 swift_status=0
@@ -81,7 +83,7 @@ app="$output_dir/device-build/Build/Products/Debug-iphoneos/Limusic.app"
 test -x "$app/Limusic"
 extension="$app/PlugIns/LimusicWidget.appex"
 test -x "$extension/LimusicWidget"
-test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw -o - "$extension/Info.plist")" = com.apple.widgetkit-extension
+python3 "$pipeline_dir/verify_integrated.py" widget-plist "$extension/Info.plist"
 for product in "$app" "$extension"; do
     test "$(plutil -extract MinimumOSVersion raw -o - "$product/Info.plist")" = 16.0
 done
