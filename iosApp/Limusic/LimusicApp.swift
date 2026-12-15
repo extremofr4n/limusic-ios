@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import SwiftUI
 import UIKit
 import ComposeApp
@@ -22,6 +23,9 @@ struct LimusicApp: App {
             } else {
                 ComposeRoot()
                     .ignoresSafeArea(.all)
+                    .overlay {
+                        if #available(iOS 18.0, *) { LyricsTranslationSessionHost() }
+                    }
                     // limusic:// links (Discord sign-in redirect, shared tracks, room invites) reach the
                     // Kotlin router through MainViewControllerKt, which stores them until Compose is up.
                     .onOpenURL { url in
@@ -39,8 +43,17 @@ struct ComposeRoot: UIViewControllerRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIViewController(context: Context) -> UIViewController {
+        _ = PlaybackReachability.shared
         // Must run before Kotlin builds the playback backend: the equalizer renderer is installed
         // once, and every AVPlayerItem the player creates afterwards asks for its curve.
+        if #available(iOS 17.0, *) {
+            PlaybackIntentRouter.perform = { action in
+                NowPlayingBridgeKt.performNowPlayingCommand(command: action)
+            }
+        }
+        if #available(iOS 18.0, *) {
+            NativeLyricsTranslationKt.installLyricsTranslator(host: OnDeviceLyricsTranslator.shared)
+        }
         NativeAudioEffectsKt.installNativeEqualizer(renderer: NativeEqualizerHost.shared)
         context.coordinator.widgetToken = NowPlayingBridgeKt.setNowPlayingWidgetObserver(observer: WidgetSnapshotPublisher.shared)
         return MainViewControllerKt.MainViewController()
@@ -73,5 +86,18 @@ final class DownloadCompletion: NSObject, BackgroundDownloadCompletion {
             self.callback = nil
             callback()
         }
+    }
+}
+
+
+private final class PlaybackReachability {
+    static let shared = PlaybackReachability()
+    private let monitor = NWPathMonitor()
+
+    private init() {
+        monitor.pathUpdateHandler = { path in
+            MainViewControllerKt.updateNativeConnectivity(hasNetwork: path.status == .satisfied)
+        }
+        monitor.start(queue: DispatchQueue(label: "Limusic network reachability", qos: .utility))
     }
 }

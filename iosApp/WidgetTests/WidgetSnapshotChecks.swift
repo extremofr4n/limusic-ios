@@ -25,6 +25,10 @@ struct WidgetSnapshotChecks {
         let oversized = WidgetSnapshot(title: "Track", artist: "https://example.com",
                                        artwork: Data(repeating: 0, count: WidgetSnapshot.artworkLimit + 1))
         precondition(oversized?.artist == nil && oversized?.artwork == nil)
+        let playing = WidgetSnapshot(title: "Song", artist: nil, artwork: nil, playing: true, date: now)!
+        let playingBytes = try JSONEncoder().encode(playing)
+        precondition(WidgetSnapshot.decode(playingBytes, now: now)?.playing == true)
+        precondition(decoded?.playing == nil)
         var gate = WidgetReloadGate()
         precondition(gate.request(at: now) == 0)
         precondition(gate.request(at: now.addingTimeInterval(1)) == 299)

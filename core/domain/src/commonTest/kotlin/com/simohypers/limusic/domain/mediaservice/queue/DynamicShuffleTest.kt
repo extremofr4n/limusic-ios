@@ -304,4 +304,15 @@ class DynamicShuffleTest {
         assertTrue(next.setShuffle(ShuffleMode.On, whole = false))
         assertEquals(1, next.items.count { it.videoId == "s" })
     }
+    @Test
+    fun suggestionsPreferASeparateArtistAtTheSameInsertionPoint() {
+        fun by(id: String, artist: String) = song(id).copy(
+            artists = listOf(com.simohypers.limusic.domain.data.model.searchResult.songs.Artist(artist, artist)),
+        )
+        val list = (0..20).map { by("song$it", "Band") }.toMutableList()
+        val withoutSuggestions = list.toList()
+        interleaveSuggestions(list, 1, listOf(by("repeat", "Band"), by("different", "Other")), false)
+        assertEquals("different", list.first { it.suggested }.videoId)
+        assertEquals(withoutSuggestions, list.filterNot { it.suggested })
+    }
 }

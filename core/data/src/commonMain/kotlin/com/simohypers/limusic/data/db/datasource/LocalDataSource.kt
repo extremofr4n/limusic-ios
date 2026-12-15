@@ -122,7 +122,7 @@ internal class LocalDataSource(
         videoId: String,
         playedAt: Long,
         secs: Long,
-    ) = databaseDao.saveListen(videoId, playedAt, secs, origin = "")
+    ) = databaseDao.saveOwnListen(videoId, playedAt, secs)
 
     suspend fun saveListens(
         origin: String,

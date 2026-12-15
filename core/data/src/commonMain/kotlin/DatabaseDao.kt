@@ -1147,6 +1147,15 @@ interface DatabaseDao {
         origin: String,
     )
 
+    @Query("SELECT EXISTS(SELECT 1 FROM listens WHERE origin = '' AND videoId = :videoId AND playedAt = :playedAt)")
+    suspend fun hasOwnListen(videoId: String, playedAt: Long): Boolean
+
+    @Transaction
+    suspend fun saveOwnListen(videoId: String, playedAt: Long, secs: Long) {
+        if (!hasOwnListen(videoId, playedAt)) updateTotalPlayTime(videoId)
+        saveListen(videoId, playedAt, secs, origin = "")
+    }
+
     /** Plays from a linked device, in one transaction: a page is up to a few hundred. */
     @Transaction
     suspend fun saveListens(

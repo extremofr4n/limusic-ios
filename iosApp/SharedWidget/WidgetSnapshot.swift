@@ -15,13 +15,15 @@ struct WidgetSnapshot: Codable {
     let title: String
     let artist: String?
     let artwork: Data?
+    let playing: Bool?
 
-    init?(title: String?, artist: String?, artwork: Data?, date: Date = Date()) {
+    init?(title: String?, artist: String?, artwork: Data?, playing: Bool? = nil, date: Date = Date()) {
         guard let title = Self.displayText(title) else { return nil }
         self.version = 1
         self.date = date
         self.title = title
         self.artist = Self.displayText(artist)
+        self.playing = playing
         self.artwork = artwork.flatMap { $0.count <= Self.artworkLimit ? $0 : nil }
     }
 
@@ -31,7 +33,19 @@ struct WidgetSnapshot: Codable {
         guard data.count <= fileLimit,
               let value = try? JSONDecoder().decode(Self.self, from: data),
               value.version == 1, value.date <= now, now < value.expiresAt else { return nil }
-        return Self(title: value.title, artist: value.artist, artwork: value.artwork, date: value.date)
+        return Self(title: value.title, artist: value.artist, artwork: value.artwork, playing: value.playing, date: value.date)
+    }
+
+    static func cached(now: Date = Date()) -> WidgetSnapshot? {
+        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
+            return nil
+        }
+        let file = container.appendingPathComponent(directory, isDirectory: true)
+            .appendingPathComponent(filename)
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: fileLimit + 1) else { return nil }
+        return decode(data, now: now)
     }
 
     private static func displayText(_ text: String?) -> String? {

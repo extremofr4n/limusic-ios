@@ -62,4 +62,14 @@ class ListenTest {
         // Three-second gaps between ticks, three seconds of track each.
         assertEquals(listOf(30L), l.play(0.0, 40.0, step = 3.0))
     }
+    @Test
+    fun fastPlaybackCountsRealTimeAndSeekDoesNotCount() {
+        val listen = Listen("a")
+        listen.tick(0.0, 60.0, 0.1, 1000, rate = 3.0)
+        listen.tick(3.0, 60.0, 1.0, 1001, rate = 3.0)
+        listen.discontinuity()
+        listen.tick(48.0, 60.0, 0.1, 1001, rate = 3.0)
+        listen.tick(51.0, 60.0, 1.0, 1002, rate = 3.0)
+        assertEquals(2.0, listen.heard)
+    }
 }

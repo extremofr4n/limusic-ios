@@ -12,8 +12,8 @@ REQUIRED = {
     'AudioCapabilityTests': 1,
     'EqualizerDSPTests': 1,
     'EqualizerTests': 1,
-    'CrossfadeTests': 3,
-    'WidgetPublisherTests': 1,
+    'CrossfadeTests': 4,
+    'WidgetPublisherTests': 3,
 }
 
 

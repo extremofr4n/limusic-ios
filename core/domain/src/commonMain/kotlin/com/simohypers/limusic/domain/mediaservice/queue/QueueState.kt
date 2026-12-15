@@ -801,7 +801,15 @@ fun interleaveSuggestions(
     fresh: List<Track>,
     whole: Boolean,
 ): Int {
-    val placed = suggestionSlots(items, pivot, whole).zip(fresh)
+    val remaining = fresh.toMutableList()
+    fun artist(track: Track?): String? =
+        track?.artists?.firstOrNull()?.let { it.id ?: it.name.lowercase() }
+    val placed = suggestionSlots(items, pivot, whole).mapNotNull { at ->
+        if (remaining.isEmpty()) return@mapNotNull null
+        val adjacent = setOfNotNull(artist(items.getOrNull(at - 1)), artist(items.getOrNull(at)))
+        val candidate = remaining.indexOfFirst { artist(it) !in adjacent }.coerceAtLeast(0)
+        at to remaining.removeAt(candidate)
+    }
     // Back to front, so each index is still the one it was computed against.
     for ((at, track) in placed.asReversed()) items.add(at, track.unmarked().copy(suggested = true))
     return placed.size

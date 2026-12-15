@@ -14,7 +14,9 @@
   "airplay": {
     "report": "composeApp/build/test-results/iosSimulatorArm64Test",
     "suites": {
-      "AudioRoutePickerTest": 2
+      "AudioRoutePickerTest": 2,
+      "LyricsTranslationTest": 2,
+      "SpreadOverTest": 2
     }
   },
   "romaji": {

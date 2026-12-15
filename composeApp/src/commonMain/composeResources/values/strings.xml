@@ -1218,4 +1218,12 @@
     <string name="ios_continuous_playback_description">Reuse the prepared next item at the track boundary. Timing depends on the source, audio route and codec.</string>
     <string name="ios_loudness_description">Attenuate tracks using available loudness metadata. Tracks without metadata keep their original volume.</string>
     <string name="ios_loudness_target">Target relative to service reference</string>
+    <string name="ios_live_activity">Now Playing Live Activity</string>
+    <string name="ios_live_activity_description">Show the current track in a Live Activity on supported iPhones.</string>
+    <string name="ios_lyrics_translation">Translate lyrics</string>
+    <string name="ios_lyrics_translation_off">Off</string>
+    <string name="ios_lyrics_translation_description">Translate on this device with Apple Translation on iOS 18 or later. Apple may ask to install language assets.</string>
+    <string name="stats_range_day">Today</string>
+    <string name="stats_listened_day">Listening today</string>
+    <string name="stats_compared_day">vs. this time yesterday</string>
 </resources>

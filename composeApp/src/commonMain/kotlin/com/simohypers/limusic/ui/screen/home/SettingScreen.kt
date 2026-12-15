@@ -295,6 +295,11 @@ import limusic.composeapp.generated.resources.developer_name
 import limusic.composeapp.generated.resources.monthly
 import limusic.composeapp.generated.resources.never
 import limusic.composeapp.generated.resources.ios_continuous_playback
+import limusic.composeapp.generated.resources.ios_live_activity
+import limusic.composeapp.generated.resources.ios_lyrics_translation
+import limusic.composeapp.generated.resources.ios_lyrics_translation_description
+import limusic.composeapp.generated.resources.ios_lyrics_translation_off
+import limusic.composeapp.generated.resources.ios_live_activity_description
 import limusic.composeapp.generated.resources.ios_continuous_playback_description
 import limusic.composeapp.generated.resources.ios_loudness_description
 import limusic.composeapp.generated.resources.ios_loudness_target
@@ -1247,6 +1252,12 @@ fun SettingScreen(
                                 )
                             }
                             if (getPlatform() == Platform.iOS) {
+                                val liveActivity by viewModel.iosLiveActivity.collectAsStateWithLifecycle(initialValue = false)
+                                SettingItem(
+                                    title = stringResource(Res.string.ios_live_activity),
+                                    subtitle = stringResource(Res.string.ios_live_activity_description),
+                                    switch = (liveActivity to viewModel::setIosLiveActivity),
+                                )
                                 val continuous by viewModel.iosContinuousPlayback.collectAsStateWithLifecycle(initialValue = true)
                                 val loudnessOffset by viewModel.iosLoudnessTargetOffset.collectAsStateWithLifecycle(initialValue = 0)
                                 SettingItem(
@@ -1339,6 +1350,26 @@ fun SettingScreen(
                     SettingsSection.LYRICS -> {
                         val lyricsProviders by viewModel.lyricsProviders.collectAsStateWithLifecycle()
                         SettingGroup(title = null) {
+                            if (getPlatform() == Platform.iOS) {
+                                val language by viewModel.iosLyricsTranslation.collectAsStateWithLifecycle(initialValue = "")
+                                val title = stringResource(Res.string.ios_lyrics_translation)
+                                val off = stringResource(Res.string.ios_lyrics_translation_off)
+                                val choices = linkedMapOf("" to off, "en" to "English", "pt" to "Português",
+                                    "es" to "Español", "fr" to "Français", "de" to "Deutsch",
+                                    "it" to "Italiano", "ja" to "日本語", "ko" to "한국어", "zh-Hans" to "简体中文")
+                                SettingItem(title = title, value = choices[language] ?: off, navigates = true,
+                                    subtitle = stringResource(Res.string.ios_lyrics_translation_description), onClick = {
+                                        viewModel.setAlertData(SettingAlertState(
+                                            title = title,
+                                            selectOne = SettingAlertState.SelectData(choices.map { (key, label) -> (key == language) to label }),
+                                            confirm = runBlocking { getString(Res.string.change) } to { state ->
+                                                choices.entries.firstOrNull { it.value == state.selectOne?.getSelected() }
+                                                    ?.let { viewModel.setIosLyricsTranslation(it.key) }
+                                            },
+                                            dismiss = runBlocking { getString(Res.string.cancel) },
+                                        ))
+                                    })
+                            }
                             val onSources = lyricsProviders.filter { it.second }.map { it.first.displayName }
                             SettingItem(
                                 title = stringResource(Res.string.lyrics_sources),

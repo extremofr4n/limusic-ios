@@ -253,6 +253,13 @@ fun scrobbleAt(
     return minOf(share, cap).takeIf { it.isFinite() }
 }
 
+/** Last.fm requires 30-second tracks and at least half the track or four minutes heard. */
+fun eligibleScrobble(heardSeconds: Double, durationSeconds: Double, cfg: ScrobbleConfig): Boolean {
+    if (!heardSeconds.isFinite() || !durationSeconds.isFinite() || durationSeconds < 30) return false
+    val policy = scrobbleAt(durationSeconds, cfg) ?: return false
+    return heardSeconds >= maxOf(policy, minOf(durationSeconds / 2, 240.0))
+}
+
 /**
  * Ready-made rules, offered under "Add rule": desktop's list, in Kotlin's regex syntax (the same as
  * Rust's for these). They are ordinary rules once added, so the user can read and change them.

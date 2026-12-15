@@ -67,6 +67,8 @@ import platform.AVFoundation.AVPlayerTimeControlStatusPaused
 import platform.AVFoundation.AVPlayerStatusReadyToPlay
 import platform.AVFoundation.cancelPendingPrerolls
 import platform.AVFoundation.preferredForwardBufferDuration
+import platform.AVFoundation.AVAudioTimePitchAlgorithmTimeDomain
+import platform.AVFoundation.audioTimePitchAlgorithm
 import platform.AVFoundation.prerollAtRate
 import platform.AVFoundation.playImmediatelyAtRate
 import platform.AVFoundation.playbackLikelyToKeepUp
@@ -579,6 +581,7 @@ internal class AvPlayerMediaPlayer(
 
     override val currentPosition: Long
         get() {
+            if (playerItem == null && !stopped && index >= 0) return pendingPositionMs
             val seconds = CMTimeGetSeconds(player.currentTime())
             val position = if (seconds.isFinite() && seconds >= 0.0) (seconds * 1000).roundToLong() else 0L
             // Past the real end the clock of a mis-declared item keeps running; never report a
@@ -641,9 +644,10 @@ internal class AvPlayerMediaPlayer(
     override var playbackParameters: GenericPlaybackParameters
         get() = _playbackParameters
         set(value) {
-            if (value != _playbackParameters) invalidateWarmup()
+            if (value.speed != _playbackParameters.speed && fadeJob == null) invalidateWarmup()
             _playbackParameters = value
             applyRate()
+            if (fadeJob != null && _playWhenReady) prepared?.player?.rate = value.speed.coerceIn(0.25f, 4f)
         }
 
     override val audioSessionId: Int
@@ -738,7 +742,7 @@ internal class AvPlayerMediaPlayer(
         val slot = queueSlot(newIndex)
         if (positionMs == 0L && play && fadeJob != null) {
             val deck = prepared
-            if (deck != null && deck.slot == slot && validDeck(deck) && deckPosition(deck) > 0L) {
+            if (deck != null && deck.slot == slot && deck.effectsReady && deckPosition(deck) > 0L) {
                 promoteDeck(deck, reason)
                 return
             }
@@ -889,6 +893,7 @@ internal class AvPlayerMediaPlayer(
             if (warmingSlot != slot || queueSlot(slot.index) != slot) return
             val url = playerURL(lease ?: stream.url) ?: return
             val item = AVPlayerItem(asset = AVURLAsset(uRL = url, options = null)).apply {
+                audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain
                 preferredForwardBufferDuration = 1.0
             }
             val standby = makePlayer().apply { volume = 0f }
@@ -1173,7 +1178,7 @@ internal class AvPlayerMediaPlayer(
             }
             if (available) {
                 val storedLoudness = if (normalizeLoudness) streamRepository.getNewFormat(cacheKey).firstOrNull()?.loudnessDb else null
-                logPlaybackStage("verified_local_candidate")
+                logPlaybackStage("local_candidate")
                 return ResolvedStream(url = "", durationMs = 0L, offlineId = videoId, loudnessDb = storedLoudness)
             }
         }
@@ -1295,7 +1300,7 @@ internal class AvPlayerMediaPlayer(
 
         detachItemObserver()
         val asset = AVURLAsset(uRL = nsUrl, options = null)
-        val newItem = AVPlayerItem(asset = asset)
+        val newItem = AVPlayerItem(asset = asset).apply { audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain }
         IosEqualizer.detach(playerItem)
         playerItem = newItem
         player.replaceCurrentItemWithPlayerItem(newItem)
@@ -1496,7 +1501,7 @@ internal class AvPlayerMediaPlayer(
     private fun onEnded() {
         Logger.i("AvPlayer", "ended at ${currentPosition}ms of ${lastDuration}ms")
         val deck = prepared
-        if (deck != null && fadeJob != null && validDeck(deck) && deckPosition(deck) > 0L) {
+        if (deck != null && fadeJob != null && deck.effectsReady && deckPosition(deck) > 0L) {
             promoteDeck(deck, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO)
             return
         }
@@ -1507,7 +1512,11 @@ internal class AvPlayerMediaPlayer(
             progressPositionMs = 0L
             progressMark = TimeSource.Monotonic.markNow()
             lastKnownPositionMs = 0L
-            if (_playWhenReady) player.play()
+            pendingPositionMs = 0L
+            listeners.toList().forEach {
+                it.onMediaItemTransition(currentMediaItem, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
+            }
+            if (_playWhenReady) startOutput()
             return
         }
         val next =

@@ -167,7 +167,7 @@ run_logged 2700 "$output_dir/kotlin-native.log" ./gradlew \
     :domain:iosSimulatorArm64Test \
     :lyricsService:iosSimulatorArm64Test --tests '*JapaneseRomanizationTest*' --tests '*JapaneseNativeReadingTest*' \
     :data:iosSimulatorArm64Test --tests '*IosOffline*Test*' --tests '*IosRestoreInventoryTest*' \
-    :composeApp:iosSimulatorArm64Test --tests '*AudioRoutePickerTest*' || kotlin_status=$?
+    :composeApp:iosSimulatorArm64Test --tests '*AudioRoutePickerTest*' --tests '*LyricsTranslationTest*' --tests '*SpreadOverTest*' || kotlin_status=$?
 record_cache_inventory cache-after-kotlin
 if [ "$kotlin_status" -ne 0 ]; then
     python3 "$pipeline_dir/verify_integrated.py" results "$source_dir" "$output_dir" || true

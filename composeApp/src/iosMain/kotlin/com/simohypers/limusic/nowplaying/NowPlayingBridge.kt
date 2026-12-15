@@ -3,6 +3,7 @@ package com.simohypers.limusic.nowplaying
 import com.simohypers.limusic.common.AppVisible
 import com.simohypers.limusic.data.mediaservice.retainedOfflineArtwork
 import com.simohypers.limusic.domain.data.player.LiveStreamRegistry
+import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.domain.mediaservice.handler.MediaPlayerHandler
 import com.simohypers.limusic.domain.mediaservice.handler.PlayerEvent
 import com.simohypers.limusic.domain.mediaservice.handler.SimpleMediaState
@@ -66,8 +67,19 @@ import kotlin.math.roundToLong
 
 /** Swift receives display metadata from the same authority as the lock screen. */
 interface NowPlayingWidgetObserver {
-    fun update(title: String?, artist: String?, artwork: UIImage?)
+    fun update(
+        title: String?,
+        artist: String?,
+        artwork: UIImage?,
+        playing: Boolean,
+        elapsedSeconds: Double,
+        durationSeconds: Double,
+        playbackRate: Double,
+        liveActivityEnabled: Boolean,
+    )
 }
+
+fun performNowPlayingCommand(command: String): Boolean = NowPlayingBridge.performCommand(command)
 
 fun setNowPlayingWidgetObserver(observer: NowPlayingWidgetObserver): Long = NowPlayingBridge.setWidgetObserver(observer)
 fun clearNowPlayingWidgetObserver(token: Long) { NowPlayingBridge.clearWidgetObserver(token) }
@@ -105,6 +117,23 @@ internal object NowPlayingBridge {
     private var widgetObserver: NowPlayingWidgetObserver? = null
     private var resumeAfterInterruption = false
 
+    private var liveActivityEnabled = false
+
+    fun performCommand(command: String): Boolean {
+        val h = handler ?: return false
+        if (h.nowPlayingState.value.mediaItem.mediaId.isEmpty()) return false
+        when (command) {
+            "play" -> h.player.playWhenReady = true
+            "pause" -> h.player.playWhenReady = false
+            "next", "previous" -> scope.launch {
+                h.onPlayerEvent(if (command == "next") PlayerEvent.Next else PlayerEvent.Previous)
+            }
+            else -> return false
+        }
+        publish(h)
+        return true
+    }
+
     private var widgetToken = 0L
     fun setWidgetObserver(observer: NowPlayingWidgetObserver): Long {
         widgetObserver = observer
@@ -131,6 +160,12 @@ internal object NowPlayingBridge {
         observeAudioSession()
         configureCommands(h)
         observePlaybackState(h)
+        scope.launch {
+            getKoin().get<DataStoreManager>().iosLiveActivity.collect {
+                liveActivityEnabled = it
+                publish(h)
+            }
+        }
         publish(h)
         Logger.i(TAG, "now-playing bridge started")
     }
@@ -159,7 +194,7 @@ internal object NowPlayingBridge {
         val center = MPNowPlayingInfoCenter.defaultCenter()
         if (item.mediaId.isEmpty()) {
             refreshArtwork(h, null)
-            widgetObserver?.update(null, null, null)
+            widgetObserver?.update(null, null, null, false, 0.0, 0.0, 0.0, liveActivityEnabled)
             center.nowPlayingInfo = null
             center.playbackState = MPNowPlayingPlaybackStatePaused
             return
@@ -169,7 +204,7 @@ internal object NowPlayingBridge {
         val track = state.track
         val title = song?.title ?: track?.title ?: item.metadata.title
         if (title == null) {
-            widgetObserver?.update(null, null, null)
+            widgetObserver?.update(null, null, null, false, 0.0, 0.0, 0.0, liveActivityEnabled)
             return
         }
         val artist =
@@ -189,7 +224,7 @@ internal object NowPlayingBridge {
         val queueIndex = h.currentSongIndex.value
 
         refreshArtwork(h, song?.thumbnails ?: track?.thumbnails?.lastOrNull()?.url ?: item.metadata.artworkUri)
-        widgetObserver?.update(title, artist, widgetImage)
+        widgetObserver?.update(title, artist, widgetImage, playing, elapsed, durationSeconds, rate, liveActivityEnabled)
 
         val info: MutableMap<Any?, Any> =
             mutableMapOf(

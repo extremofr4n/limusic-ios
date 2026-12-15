@@ -71,6 +71,12 @@ interface DataStoreManager {
     val iosLoudnessTargetOffset: Flow<Int>
     suspend fun setIosLoudnessTargetOffset(value: Int)
 
+    val iosLyricsTranslation: Flow<String>
+    suspend fun setIosLyricsTranslation(languageTag: String)
+
+    val iosLiveActivity: Flow<Boolean>
+    suspend fun setIosLiveActivity(enabled: Boolean)
+
     val iosContinuousPlayback: Flow<Boolean>
     suspend fun setIosContinuousPlayback(enabled: Boolean)
 

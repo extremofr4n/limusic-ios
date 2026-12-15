@@ -62,6 +62,8 @@ def source_policy(source):
         raise ValueError('iOS16, native tests and widget extension are required')
     ios = source / 'iosApp'
     app_info = plistlib.loads((ios / 'Limusic/Info.plist').read_bytes())
+    if app_info.get('NSSupportsLiveActivities') is not True:
+        raise ValueError('The app must declare support for Live Activities')
     verify_app_modes(app_info)
     for product in ('Limusic', 'LimusicWidget'):
         entitlements = plistlib.loads((ios / f'{product}.entitlements').read_bytes())

@@ -131,6 +131,9 @@ import limusic.composeapp.generated.resources.stats_persona_morning
 import limusic.composeapp.generated.resources.stats_persona_night
 import limusic.composeapp.generated.resources.stats_range_all
 import limusic.composeapp.generated.resources.stats_range_month
+import limusic.composeapp.generated.resources.stats_range_day
+import limusic.composeapp.generated.resources.stats_listened_day
+import limusic.composeapp.generated.resources.stats_compared_day
 import limusic.composeapp.generated.resources.stats_range_week
 import limusic.composeapp.generated.resources.stats_range_year
 import limusic.composeapp.generated.resources.stats_streak
@@ -160,6 +163,7 @@ import kotlin.math.round
 
 private val RANGES =
     listOf(
+        StatsRange.DAY to Res.string.stats_range_day,
         StatsRange.WEEK to Res.string.stats_range_week,
         StatsRange.MONTH to Res.string.stats_range_month,
         StatsRange.YEAR to Res.string.stats_range_year,
@@ -366,6 +370,7 @@ private fun Hero(
         )
         Text(
             when (range) {
+                StatsRange.DAY -> stringResource(Res.string.stats_listened_day)
                 StatsRange.WEEK -> stringResource(Res.string.stats_listened_week)
                 StatsRange.MONTH -> stringResource(Res.string.stats_listened_month)
                 StatsRange.YEAR -> stringResource(Res.string.stats_listened_year)
@@ -394,6 +399,7 @@ private fun Hero(
                 Text(
                     stringResource(
                         when (range) {
+                            StatsRange.DAY -> Res.string.stats_compared_day
                             StatsRange.MONTH -> Res.string.stats_compared_month
                             StatsRange.YEAR -> Res.string.stats_compared_year
                             else -> Res.string.stats_compared_week

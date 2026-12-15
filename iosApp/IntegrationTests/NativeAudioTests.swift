@@ -150,6 +150,23 @@ final class CrossfadeTests: XCTestCase {
         XCTAssertNil(probe.error)
     }
 
+    @MainActor func testNaturalTransitionPromotesThePreparedItemWithoutOverlap() async throws {
+        continueAfterFailure = false
+        assertIsolatedAudioHost()
+        let url = try audioFixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let probe = NativePlayerProbeHandle(crossfade: false)
+        defer { probe.close(); try? AVAudioSession.sharedInstance().setActive(false) }
+        probe.start(url)
+        try await waitForPlayback { probe.standbyReady }
+        let expected = try XCTUnwrap(probe.standbyItem)
+        try await waitForPlayback { probe.index == 1 && probe.position >= 100 }
+        XCTAssertEqual(probe.transitions, 2)
+        XCTAssertTrue(probe.activeItem === expected)
+        XCTAssertFalse(probe.overlapping)
+        XCTAssertNil(probe.error)
+    }
+
     @MainActor private func waitForPlayback(_ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(5)
         while !condition() && ContinuousClock.now < deadline {

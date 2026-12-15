@@ -555,7 +555,6 @@ internal class MediaServiceHandlerImpl(
                         songRepository.updateSongInLibrary(now(), songEntity.videoId).singleOrNull().let {
                             Logger.d(TAG, "getDataOfNowPlayingState: $it")
                         }
-                        songRepository.updateListenCount(songEntity.videoId)
                         reportTrack(songEntity.copy(thumbnails = thumbUrl), restart = false)
                     } else {
                         _controlState.update { it.copy(isLiked = false) }
@@ -746,6 +745,7 @@ internal class MediaServiceHandlerImpl(
                                 duration = player.duration / 1000.0,
                                 wall = tickIntervalMs / 1000.0,
                                 nowSecs = Clock.System.now().toEpochMilliseconds() / 1000,
+                                rate = player.playbackParameters.speed.toDouble(),
                             )
                         saveListen(it, secs)
                     }
@@ -756,7 +756,11 @@ internal class MediaServiceHandlerImpl(
                         // Riding the existing 5s tick instead of adding one: the scrobble point is
                         // half the track or four minutes, so five seconds of granularity is plenty
                         // and the 100ms loop stays as cheap as it was.
-                        lastfmScrobbler.onProgress(player.currentPosition)
+                        listen?.let { active ->
+                            val heard = active.heard
+                            val duration = player.duration
+                            coroutineScope.launch { lastfmScrobbler.onProgress(active.videoId, heard, duration) }
+                        }
                     }
                     // Once a second, like desktop: Discord's seek check catches a stall that put
                     // playback behind the bar. Only a drift past 2s pushes anything.
@@ -770,7 +774,6 @@ internal class MediaServiceHandlerImpl(
                         // Not mid-crossfade, where the length is still the outgoing track's.
                         player.duration.takeIf { it > 0 && !_controlState.value.isCrossfading }?.let {
                             discord.setDuration(it)
-                            lastfmScrobbler.onDuration(it)
                         }
                     }
                 }
@@ -1627,6 +1630,7 @@ internal class MediaServiceHandlerImpl(
                 if (playWhenReady || playRequestedDuringRestore) requestPlayWhenReady()
                 return@withLock true
             }
+            val restoringFor = selectionVersion
             val items =
                 songRepository
                     .getSavedQueue()
@@ -1645,6 +1649,7 @@ internal class MediaServiceHandlerImpl(
                     ?: items.indexOfFirst { it.videoId == recentId }.takeIf { it >= 0 }
                     ?: 0
             val position = if (items[current].videoId == recentId) dataStoreManager.recentPosition.first().toLongOrNull() ?: 0L else 0L
+            if (selectionVersion != restoringFor || player.mediaItemCount > 0) return@withLock false
             resetQueue()
             q.items = items.toMutableList()
             q.current = current
@@ -1680,10 +1685,9 @@ internal class MediaServiceHandlerImpl(
      * media id + position are what [mayBeRestoreQueue] reads to resume after a process kill.
      */
     private fun mayBeSaveRecentPosition() {
-        coroutineScope.launch {
-            val videoId = nowPlayingState.value.songEntity?.videoId ?: return@launch
-            dataStoreManager.saveRecentSong(videoId, player.contentPosition)
-        }
+        val videoId = player.currentMediaItem?.mediaId?.removePrefix(MERGING_DATA_TYPE.VIDEO) ?: return
+        val position = player.contentPosition
+        coroutineScope.launch { dataStoreManager.saveRecentSong(videoId, position) }
     }
 
     override fun mayBeSavePlaybackState() {
@@ -1827,7 +1831,6 @@ internal class MediaServiceHandlerImpl(
                 if (player.duration > 0) {
                     discord.setDuration(player.duration)
                     val ms = player.duration
-                    coroutineScope.launch { lastfmScrobbler.onDuration(ms) }
                 }
             }
 
@@ -1859,6 +1862,7 @@ internal class MediaServiceHandlerImpl(
     }
 
     override fun onSeeked(positionMs: Long) {
+        listen?.discontinuity()
         discord.setPosition(positionMs)
         if (!player.isPlaying) {
             // Paused, the progress ticker is stopped, so nothing else tells the UI the position
@@ -1890,18 +1894,20 @@ internal class MediaServiceHandlerImpl(
                         .initial()
                 }
             }
-        } else if (mediaItem != null) {
+        } else if (mediaItem != null && (reason == PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_REPEAT ||
+                (reason == PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO && player.currentMediaItemIndex != q.current))
+        ) {
             // Repeat-one replays the same mediaId without reloading now-playing data: tell Discord the
             // track started over, or its bar keeps the previous play's timeline.
             nowPlayingState.value.songEntity?.let { reportTrack(it, restart = true) }
             // From the top it is a play of its own; a reload mid-track (a stream recovered) is not.
-            if (player.currentPosition < 1_000) newPlay(mediaItem.mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO))
+            newPlay(mediaItem.mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO))
         }
         // The player moved on by itself: a track ended, a crossfade, the notification's buttons.
         val index = player.currentMediaItemIndex
-        if (index != q.current && q.items.getOrNull(index)?.videoId == mediaItem?.mediaId) {
+        if (index != q.current && q.items.getOrNull(index)?.videoId == mediaItem?.mediaId?.removePrefix(MERGING_DATA_TYPE.VIDEO)) {
             q.seekTo(index)
-            persist(0)
+            persist(player.contentPosition)
         }
         publish()
         updateNotification()

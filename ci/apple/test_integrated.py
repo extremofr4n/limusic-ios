@@ -103,7 +103,7 @@ class IntegratedTests(unittest.TestCase):
 
     def test_integrated_common_suite_includes_offline_and_fade(self):
         plan=json.loads((v.ROOT/'integrated-suites.json').read_text())
-        self.assertEqual(sum(plan['common']['suites'].values()),29)
+        self.assertEqual(sum(plan['common']['suites'].values()),30)
         self.assertIn('IosOfflinePersistenceTest',plan['offline']['suites'])
         self.assertIn('AudioRoutePickerTest',plan['airplay']['suites'])
         self.assertIn('JapaneseNativeReadingTest',plan['romaji']['suites'])
@@ -116,16 +116,17 @@ class IntegratedTests(unittest.TestCase):
             plan = json.loads((v.ROOT/'integrated-suites.json').read_text())
             report = root / plan['airplay']['report']
             report.mkdir(parents=True)
-            (report/'TEST-picker.xml').write_text(
-                '<testsuite tests="2" failures="0" errors="0" skipped="0">'
-                '<testcase classname="app.AudioRoutePickerTest" name="testOne"/>'
-                '<testcase classname="app.AudioRoutePickerTest" name="testTwo"/>'
-                '</testsuite>'
+            picking = plan['airplay']['suites']
+            rows = ''.join(
+                f'<testcase classname="app.{suite}" name="test{i}"/>'
+                for suite, size in picking.items()
+                for i in range(size)
             )
+            (report/'TEST-picker.xml').write_text(f'<testsuite tests="{sum(picking.values())}">{rows}</testsuite>')
             with self.assertRaisesRegex(ValueError, 'Missing or failing native test results'):
                 v.verify(root, output)
             results = json.loads((output/'kotlin-features.json').read_text())
-            self.assertEqual(results['airplay']['required_suites'], {'AudioRoutePickerTest': 2})
+            self.assertEqual(results['airplay']['required_suites'], picking)
             self.assertIn('error', results['romaji'])
             self.assertTrue((output/'airplay/kotlin-results/TEST-picker.xml').is_file())
 

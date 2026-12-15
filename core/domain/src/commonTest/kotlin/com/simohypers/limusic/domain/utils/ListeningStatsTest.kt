@@ -75,6 +75,8 @@ class ListeningStatsTest {
         val mon = day(LocalDate(2026, 12, 7)) + 600
         val times = listOf(ListenTime(day(LocalDate(2026, 11, 1)), 60), ListenTime(sun, 100), ListenTime(mon, 40))
         val now = Instant.fromEpochSeconds(mon + 3600)
+        val daily = listeningStats(StatsRange.DAY, times, emptyList(), now, utc)
+        assertEquals(1, daily.bars.size)
         val week = listeningStats(StatsRange.WEEK, times, emptyList(), now, utc)
         assertEquals(listOf(0L, 0L, 0L, 0L, 0L, 100L, 40L), week.bars.map { it.secs })
         assertEquals(100L, week.hours[0 * 24 + 23])
