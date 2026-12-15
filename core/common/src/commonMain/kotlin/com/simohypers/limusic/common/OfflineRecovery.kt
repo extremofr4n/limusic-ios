@@ -9,9 +9,15 @@ class OfflineRequestState {
     private var restored = false
     private var sequence = 0L
     private val pending = mutableMapOf<String, Long>()
+    private val retried = mutableSetOf<String>()
     fun restorationStarted() { restored = false }
     fun restorationFinished() { restored = true }
     fun pendingIds(): Set<String> = pending.keys.toSet()
+    fun next(active: Int, paused: Boolean): Pair<String, Long>? =
+        if (!restored || paused || active >= 2) null
+        else pending.entries.firstOrNull()?.let { it.key to it.value }
+    fun retryAfterFailure(id: String, retryable: Boolean): Boolean = retryable && retried.add(id)
+    fun clearRetry(id: String) { retried.remove(id) }
     fun begin(id: String, active: Collection<String>, completed: Boolean): Long? {
         if (!restored || id in pending || id in active || completed) return null
         return (++sequence).also { pending[id] = it }
@@ -34,7 +40,7 @@ class OfflineRequestState {
         }
     }
     fun owns(id: String, generation: Long): Boolean = pending[id] == generation
-    fun cancel(id: String) { pending.remove(id) }
+    fun cancel(id: String) { pending.remove(id); clearRetry(id) }
     fun finish(id: String, generation: Long) { if (owns(id, generation)) pending.remove(id) }
 }
 

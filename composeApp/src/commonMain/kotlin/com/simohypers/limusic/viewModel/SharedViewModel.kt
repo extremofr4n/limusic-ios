@@ -89,6 +89,7 @@ import com.simohypers.limusic.ui.theme.Appearance
 import com.simohypers.limusic.ui.theme.parseThemeColorHex
 import kotlinx.coroutines.launch
 import com.simohypers.limusic.domain.mediaservice.handler.DownloadHandler
+import com.simohypers.limusic.ui.component.messageResource
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.getString
 import org.koin.core.component.inject
@@ -966,6 +967,17 @@ class SharedViewModel(
     }
 
     private val downloadHandler: DownloadHandler by inject()
+    init {
+        viewModelScope.launch {
+            downloadHandler.queue.map { it.failed to it.latestFailure }.distinctUntilChanged().collectLatest { (_, failure) ->
+                if (failure != null) {
+                    delay(500) // Collapse a burst of failed playlist tracks into one message.
+                    makeToast(getString(failure.messageResource))
+                }
+            }
+        }
+    }
+
     private val libraryDownloader = LibraryDownloader()
     private var libraryDownloadJob: Job? = null
     private val _checkingLibrary = MutableStateFlow(false)

@@ -21,10 +21,12 @@ import androidx.compose.ui.unit.dp
 import com.simohypers.limusic.domain.data.model.download.CollectionDownload
 import com.simohypers.limusic.expect.PlatformCapabilities
 import com.simohypers.limusic.ui.icon.DownloadForOffline
+import com.simohypers.limusic.ui.icon.Error
 import com.simohypers.limusic.ui.icon.LimusicIcons
 import limusic.composeapp.generated.resources.Res
 import limusic.composeapp.generated.resources.baseline_downloaded
 import limusic.composeapp.generated.resources.download
+import limusic.composeapp.generated.resources.offline_download_incomplete
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -47,8 +49,6 @@ fun CollectionDownloadButton(
     keepUpdatedByLibrary: Boolean = false,
     onKeepUpdated: (Boolean) -> Unit = {},
 ) {
-    // Downloads need a cache and an offline player; iOS has neither yet. The album and playlist
-    // covers simply have no download button there instead of one that refuses every tap.
     if (!PlatformCapabilities.downloads) return
     var sheet by remember { mutableStateOf(false) }
     val ink = MaterialTheme.colorScheme.onSurface
@@ -57,17 +57,22 @@ fun CollectionDownloadButton(
         Modifier.size(40.dp).clip(CircleShape).clickable { if (download.kept) sheet = true else onDownload() },
         contentAlignment = Alignment.Center,
     ) {
-        Crossfade(targetState = !download.kept to (download.active > 0)) { (off, active) ->
+        val total = (download.total - download.refused).coerceAtLeast(0)
+        val incomplete = download.downloaded < total || download.downloaded == 0 && download.refused > 0
+        Crossfade(targetState = Triple(download.kept, download.active > 0, incomplete)) { (kept, active, missing) ->
             when {
-                off -> Icon(LimusicIcons.DownloadForOffline, stringResource(Res.string.download), Modifier.size(22.dp), ink)
+                !kept -> Icon(LimusicIcons.DownloadForOffline, stringResource(Res.string.download), Modifier.size(22.dp), ink)
                 active ->
                     CircularProgressIndicator(
-                        progress = { download.downloaded.toFloat() / (download.total - download.refused).coerceAtLeast(1) },
+                        progress = { download.progress },
                         modifier = Modifier.size(24.dp),
                         color = ink,
                         trackColor = ink.copy(alpha = 0.24f),
                         strokeWidth = 3.dp,
                     )
+                missing ->
+                    Icon(LimusicIcons.Error, stringResource(Res.string.offline_download_incomplete),
+                        Modifier.size(22.dp), MaterialTheme.colorScheme.error)
                 else -> Icon(painterResource(Res.drawable.baseline_downloaded), null, Modifier.size(22.dp), Color(0xFF00A0CB))
             }
         }

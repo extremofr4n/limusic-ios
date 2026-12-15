@@ -106,7 +106,7 @@ class PlaylistViewModel(
         _playlistEntity
             .map { (it?.downloadState == STATE_DOWNLOADED) to it?.tracks.orEmpty() }
             .distinctUntilChanged()
-            .flatMapLatest { (kept, ids) -> songRepository.collectionDownload(kept, ids) }
+            .flatMapLatest { (kept, ids) -> songRepository.collectionDownload(kept, ids, downloadUtils.queue.map { it.trackProgress }.distinctUntilChanged()) }
             .stateIn(viewModelScope, WhileSubscribed(1000), CollectionDownload())
     val liked = _playlistEntity.map { it?.liked == true }.stateIn(viewModelScope, WhileSubscribed(1000), false)
 

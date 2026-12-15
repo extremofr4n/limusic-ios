@@ -7,7 +7,7 @@
       "StreamQualityTest": 1,
       "OfflineRecoveryTest": 9,
       "OfflineRestorationControllerTest": 5,
-      "OfflineTransferPolicyTest": 5,
+      "OfflineTransferPolicyTest": 7,
       "LinearAudioFadeTest": 4
     }
   },
@@ -31,7 +31,7 @@
     "suites": {
       "IosOfflineStoreTest": 6,
       "IosRestoreInventoryTest": 3,
-      "IosOfflinePersistenceTest": 1
+      "IosOfflinePersistenceTest": 2
     }
   },
   "lastfm": {

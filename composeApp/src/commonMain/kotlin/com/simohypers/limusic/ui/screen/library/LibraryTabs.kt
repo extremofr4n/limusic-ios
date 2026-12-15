@@ -1,5 +1,6 @@
 package com.simohypers.limusic.ui.screen.library
 
+import com.simohypers.limusic.ui.component.messageResource
 import com.simohypers.limusic.ui.theme.rounded
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -299,6 +300,11 @@ fun DownloadsHeader(
                     }
                 },
             )
+        }
+        if (queue.remaining == 0 && !queue.restorationFailed) {
+            queue.latestFailure?.let {
+                DownloadsRow(icon = LimusicIcons.Error, title = stringResource(it.messageResource), subtitleLines = 2)
+            }
         }
         if (queue.remaining > 0 && !queue.restorationFailed) {
             val total = queue.done + queue.failed + queue.remaining

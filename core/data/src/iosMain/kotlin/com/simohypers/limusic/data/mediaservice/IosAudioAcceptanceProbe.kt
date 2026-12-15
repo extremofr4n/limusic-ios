@@ -68,6 +68,7 @@ private object FixturePreferences : DataStore<Preferences> {
 }
 
 private object LocalFixtureStreams : StreamRepository {
+    override suspend fun resolveOfflineAudio(settings: DataStoreManager, videoId: String) = null
     private fun unexpectedLookup(): Nothing = error("Audio fixtures must use local file URLs")
 
     override suspend fun insertNewFormat(newFormat: NewFormatEntity) = unexpectedLookup()

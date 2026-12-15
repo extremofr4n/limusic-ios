@@ -5,6 +5,8 @@ package com.simohypers.limusic.data.mediaservice
 import com.simohypers.limusic.common.*
 import com.simohypers.limusic.data.io.iosDirectory
 import com.simohypers.limusic.data.io.iosDocumentsDir
+import com.simohypers.limusic.domain.data.model.download.DownloadFailure
+import com.simohypers.limusic.logger.Logger
 import platform.AVFoundation.*
 import platform.CoreMedia.CMTimeGetSeconds
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,14 +46,17 @@ internal object IosOfflineStore {
         hashing.buffer().use { it.readAll(blackholeSink()) }
         return hashing.hash.hex()
     }
-    private fun reserved(excluding: String? = null): Long = fs.list(root)
-        .filter { it.name.endsWith(".pending") && it.name != "$excluding.pending" }
-        .sumOf { runCatching { fs.read(it) { readUtf8() }.split('|')[1].toLong() }.getOrDefault(0L) }
+    private fun reserved(excluding: String? = null, active: Set<String>? = null): Long = fs.list(root)
+        .filter { it.name.endsWith(".pending") && it.name != "$excluding.pending" &&
+            (active == null || it.name.removeSuffix(".pending") in active) }
+        .sumOf { runCatching { fs.read(it) { readUtf8() }.split('|')[1].toLong().reservation() }.getOrDefault(0L) }
     private fun freeBytes(): Long = (NSFileManager.defaultManager
         .attributesOfFileSystemForPath(root.toString(), null)?.get(NSFileSystemFreeSize) as? NSNumber)
         ?.longLongValue ?: 0L
-    fun pending(id: String, task: Long, bytes: Long) = guarded {
-        require(canReserveOffline(bytes, size(), reserved(id), freeBytes())) { "Offline storage limit reached" }
+    private fun Long.reservation(): Long = if (this == 0L) OFFLINE_FILE_LIMIT else this
+
+    fun pending(id: String, task: Long, bytes: Long, active: Set<String>? = null) = guarded {
+        require(canReserveOffline(bytes.reservation(), size(), reserved(id, active), freeBytes())) { "Offline storage limit reached" }
         fs.write(file(id, "pending.tmp")) { writeUtf8("$task|$bytes") }
         fs.atomicMove(file(id, "pending.tmp"), file(id, "pending"))
     }
@@ -64,10 +69,40 @@ internal object IosOfflineStore {
     fun commit(id: String, partial: Path) = guarded {
         val audio = file(id, "m4a")
         fs.atomicMove(partial, audio)
-        audioRevision.value++
         writeReceipt(id, audio)
         fs.delete(file(id, "pending"), mustExist = false)
+        audioRevision.value++
     }
+    /** A download task's temporary URL has to be moved before its delegate returns. */
+    fun acceptDownload(id: String, task: Long, responseLength: Long, location: NSURL): DownloadFailure? = guarded {
+        val declared = expected(id, task) ?: return@guarded DownloadFailure.STORAGE
+        // AVFoundation sees the actual M4A extension even though the file is uncommitted.
+        val partial = file(id, "transfer.m4a")
+        val actual = runCatching {
+            val manager = NSFileManager.defaultManager
+            fs.delete(partial, mustExist = false)
+            check(manager.moveItemAtURL(location, NSURL.fileURLWithPath(partial.toString()), error = null))
+            fs.metadata(partial).size ?: 0L
+        }.getOrElse {
+            Logger.w("Offline", "staging_failed id=$id task=$task")
+            return@guarded DownloadFailure.STORAGE
+        }
+        val expected = offlineExpectedBytes(declared.takeIf { it > 0 }, responseLength)
+        val playable = expected == actual && runCatching { isPlayableOfflineAudio(partial) }.getOrDefault(false)
+        Logger.i("Offline", "validation id=$id task=$task bytes=$actual extracted_bytes=$declared response_bytes=$responseLength playable=$playable")
+        if (expected == null || !canCommitOfflineAudio(200, expected, actual, playable)) {
+            return@guarded DownloadFailure.INTEGRITY
+        }
+        try {
+            commit(id, partial)
+            Logger.i("Offline", "receipt_committed id=$id task=$task bytes=$actual")
+            null
+        } catch (_: Exception) {
+            Logger.w("Offline", "receipt_failed id=$id task=$task")
+            DownloadFailure.STORAGE
+        }
+    }
+
     private fun writeReceipt(id: String, audio: Path) {
         val bytes = fs.metadata(audio).size ?: error("Missing file size")
         fs.write(file(id, "receipt.tmp")) { writeUtf8("$bytes|${digest(audio)}") }
@@ -85,22 +120,29 @@ internal object IosOfflineStore {
     }
     fun pathFor(id: String): String? = guarded {
         if (!isSafeOfflineId(id)) return@guarded null
-        migrateLegacy(id, legacyRoot)
+        tryMigrateLegacy(id)
         verifiedPath(id)
     }
 
     /** A possible local source. Acquisition still verifies the receipt before AVPlayer sees it. */
     fun hasCandidate(id: String): Boolean = guarded {
         if (!isSafeOfflineId(id)) return@guarded false
-        migrateLegacy(id, legacyRoot)
+        tryMigrateLegacy(id)
         fs.exists(file(id, "receipt")) && fs.exists(file(id, "m4a"))
     }
 
     private fun legacyIds(directory: Path): List<String> =
         fs.listOrNull(directory).orEmpty().filter {
-            it.name.endsWith(".m4a") && fs.metadata(it).isRegularFile &&
-                fs.metadata(it).symlinkTarget == null
+            it.name.endsWith(".m4a") && fs.metadataOrNull(it)?.let { file ->
+                file.isRegularFile && file.symlinkTarget == null
+            } == true
         }.map { it.name.removeSuffix(".m4a") }.filter(::isSafeOfflineId)
+
+    private fun tryMigrateLegacy(id: String) {
+        runCatching { migrateLegacy(id, legacyRoot) }.onFailure {
+            Logger.w("Offline", "legacy_migration_failed id=$id type=${it::class.simpleName}")
+        }
+    }
 
     internal fun migrateLegacy(
         id: String,
@@ -151,7 +193,7 @@ internal object IosOfflineStore {
         fs.delete(lease, mustExist = false)
     }
     fun completed(): List<String> = guarded {
-        legacyIds(legacyRoot).forEach { migrateLegacy(it, legacyRoot) }
+        legacyIds(legacyRoot).forEach(::tryMigrateLegacy)
         fs.list(root).filter { it.name.endsWith(".receipt") }
             .map { it.name.removeSuffix(".receipt") }.filter { verifiedPath(it) != null }
     }
@@ -164,11 +206,18 @@ internal object IosOfflineStore {
         (fs.list(root).filter { !fs.metadata(it).isDirectory } + fs.list(root / "leases"))
             .sumOf { fs.metadata(it).size ?: 0L }
     }
+    /** Terminal cleanup removes only uncommitted transfer files, preserving legacy audio and artwork. */
+    fun discardTransfer(id: String) = guarded {
+        listOf("pending", "pending.tmp", "part", "transfer.m4a", "receipt.tmp")
+            .forEach { fs.delete(file(id, it), mustExist = false) }
+        if (!fs.exists(file(id, "receipt"))) fs.delete(file(id, "m4a"), mustExist = false)
+    }
+
     fun remove(id: String) = guarded {
         require(isSafeOfflineId(id))
         audioRevision.value++
         fs.delete(legacyRoot / "$id.m4a", mustExist = false)
-        listOf("legacy-migration", "pending", "pending.tmp", "receipt", "receipt.tmp", "part", "m4a", "art", "art.url", "art.tmp", "art.url.tmp")
+        listOf("legacy-migration", "pending", "pending.tmp", "receipt", "receipt.tmp", "part", "transfer.m4a", "m4a", "art", "art.url", "art.tmp", "art.url.tmp")
             .forEach { fs.delete(file(id, it), mustExist = false) }
         refreshArtwork()
     }
@@ -192,8 +241,12 @@ internal object IosOfflineStore {
     fun refreshArtwork() = guarded {
         artworkIndex = fs.list(root).filter { it.name.endsWith(".art.url") }.mapNotNull {
             val id = it.name.removeSuffix(".art.url")
+            if (!isSafeOfflineId(id)) return@mapNotNull null
             val art = file(id, "art")
-            if (fs.exists(art)) fs.read(it) { readUtf8() } to (NSURL.fileURLWithPath(art.toString()).absoluteString ?: art.toString()) else null
+            if (!fs.exists(art)) return@mapNotNull null
+            runCatching { fs.read(it) { readUtf8() } }.getOrNull()?.let { url ->
+                url to (NSURL.fileURLWithPath(art.toString()).absoluteString ?: art.toString())
+            }
         }.toMap()
         artworkReady = true
     }

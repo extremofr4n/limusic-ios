@@ -6,7 +6,7 @@ The owner reported successful installation on an iPhone 17 Pro Max running iOS 2
 account, playlist playback, background and lock-screen playback, Japanese romanization,
 EQ and display widgets working. Offline, AirPlay and rapid skips were still awaiting
 acceptance. The owner observed about 3 s for first play, 4 s for both manual and natural
-transitions, and no working crossfade. Phase 2 has no device timing or acceptance results.
+transitions, and no working crossfade. The Phase 2 device findings are below.
 
 | Feature | Implementation and limits |
 | --- | --- |
@@ -59,6 +59,38 @@ uses provider-relative values when available and unity gain otherwise.
 - Apple SDK type-checking, XcodeGen project generation, Apple framework and ARM64
   linking, simulator test execution, IPA packaging and iPhone acceptance require the
   macOS runner or a physical device. No hosted job was authorized for this candidate.
+
+## Offline download follow-up
+
+On iPhone 17 Pro Max and iOS 27, the owner confirmed that the tested Phase 2 commit
+`d9a2a5d39060499ac1d5b75d05620b6990009f05` improved startup and made skips nearly
+instant. Crossfade, gapless, normalization, interactive widgets, Dynamic Island,
+lyrics translation and EQ worked. Offline transfers failed on both Wi-Fi and cellular.
+Individual songs reverted to Download and playlists stayed at zero.
+
+The download-only resolver now returns the signed progressive AAC URL with the metadata
+from the same response, outside the playback format cache. A full HTTP response can
+supply the length if the extractor and signed URL omit it. The background session uses
+the upstream media request headers and the existing session identifier. There are at most
+two native transfers and one extraction. A failed transfer releases its slot; selected
+transient failures get one fresh extraction per app process. Terminal failures appear in
+the app, with incomplete collections retaining Download missing. The file is staged as
+M4A, checked against the exact length and AVFoundation, and committed with a hash receipt
+before its database row can become downloaded. Existing downloads and leases are kept.
+
+Filter diagnostics by `Offline` for `queue_admitted`, `extraction_started`,
+`rendition_selected`, `task_scheduled`, `transfer_progress`, `http_rejected`,
+`transport_failed`, `transfer_retry_queued`, `validation` and `receipt_committed`.
+Logs use a track ID, stage, byte counts, or numeric status instead of URLs or credentials.
+
+For device acceptance, download a song, an album, and a playlist over Wi-Fi and cellular
+with Wi-Fi only disabled. Check progress in the collection and Downloads tab, then verify
+Wi-Fi only does not transfer on cellular. Remove or cancel a queued track, interrupt one
+transfer, background and reopen the app, and verify that the remainder of the playlist
+finishes or offers a retry. Play the downloaded tracks in airplane mode, including during
+crossfade. The Linux native compilation covers the new Apple lifecycle test, which still
+needs to run in the simulator. The test reopens Room, exercises cancellation and a rejected
+truncated transfer, and validates and leases a real AAC fixture through the production store.
 
 ## Build and verify
 

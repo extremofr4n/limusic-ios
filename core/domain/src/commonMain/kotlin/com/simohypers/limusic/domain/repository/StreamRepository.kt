@@ -21,6 +21,9 @@ interface StreamRepository {
         muxed: Boolean = false, // m3u8 or mp4 (both contain audio and video)
     ): Flow<String?>
 
+    /** Resolves progressive AAC and its size together, without updating the playback URL cache. */
+    suspend fun resolveOfflineAudio(settings: DataStoreManager, videoId: String): OfflineAudioSource?
+
     /**
      * The watch-history ping for a play; emits the HTTP status, 0 on failure. With [params] it is
      * a watch-time report to the play's watch-time URL ([com.simohypers.limusic.domain.mediaservice.WatchTime]).
@@ -71,3 +74,6 @@ data class PlaybackPing(
     val watchtimeUrl: String?,
     val cpn: String,
 )
+
+/** A signed URL is private transport data and must never be logged. */
+class OfflineAudioSource(val url: String, val expectedBytes: Long?, val itag: Int)

@@ -103,7 +103,7 @@ class IntegratedTests(unittest.TestCase):
 
     def test_integrated_common_suite_includes_offline_and_fade(self):
         plan=json.loads((v.ROOT/'integrated-suites.json').read_text())
-        self.assertEqual(sum(plan['common']['suites'].values()),30)
+        self.assertEqual(sum(plan['common']['suites'].values()),32)
         self.assertIn('IosOfflinePersistenceTest',plan['offline']['suites'])
         self.assertIn('AudioRoutePickerTest',plan['airplay']['suites'])
         self.assertIn('JapaneseNativeReadingTest',plan['romaji']['suites'])

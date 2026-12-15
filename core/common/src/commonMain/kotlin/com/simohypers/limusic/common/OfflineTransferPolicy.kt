@@ -2,7 +2,26 @@ package com.simohypers.limusic.common
 
 /** Never admit a partial range, unknown/truncated size or unplayable container as a download. */
 fun canCommitOfflineAudio(status: Int, expected: Long, actual: Long, playable: Boolean): Boolean =
-    status == 200 && expected > 0 && expected == actual && playable
+    status == 200 && expected == actual && actual in 1..OFFLINE_FILE_LIMIT && playable
+
+/** Use the full HTTP response's length when the extractor did not supply it. */
+fun offlineExpectedBytes(extracted: Long?, responseLength: Long): Long? = when {
+    extracted != null && responseLength > 0 && extracted != responseLength -> null
+    else -> (extracted ?: responseLength).takeIf { it in 1..OFFLINE_FILE_LIMIT }
+}
+
+fun offlineTransferProgress(received: Long, expected: Long): Float =
+    if (expected > 0) (received.toDouble() / expected).toFloat().coerceIn(0f, 1f) else 0f
+
+/** Strip byte-window parameters without re-encoding any signed query values. */
+fun offlineRequestUrl(url: String): String {
+    val base = url.substringBefore('#')
+    val query = base.substringAfter('?', "").split('&').filter { it.isNotEmpty() && it.substringBefore('=') != "range" }
+    return base.substringBefore('?') + if (query.isEmpty()) "" else query.joinToString("&", prefix = "?")
+}
+
+fun offlineSignedLength(url: String): Long? = url.substringBefore('#').substringAfter('?', "")
+    .split('&').firstOrNull { it.startsWith("clen=") }?.substringAfter('=')?.toLongOrNull()?.takeIf { it > 0 }
 
 fun isSafeOfflineId(id: String): Boolean = id.matches(Regex("[A-Za-z0-9_-]{1,128}"))
 

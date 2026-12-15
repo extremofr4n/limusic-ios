@@ -1,5 +1,14 @@
 # Changelog
 
+## Phase 2 offline download fix
+
+- Resolve AAC download URLs and their metadata together. Accept an authoritative length
+  from the full HTTP response when extraction omits it.
+- Show real transfer progress and actionable failures. Keep processing a collection
+  after an individual track fails.
+- Verify AAC before committing its receipt and retain existing downloads and playback
+  leases. The hotfix still needs physical iPhone acceptance.
+
 ## 0.2.0 (Phase 2 candidate)
 
 - Prepared-track playback, crossfade diagnostics and AVQueuePlayer continuity for compatible items.

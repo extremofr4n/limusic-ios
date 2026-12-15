@@ -65,7 +65,7 @@ class AlbumViewModel(
         _uiState
             .map { (it.downloadState == DownloadState.STATE_DOWNLOADED) to it.listTrack.map { track -> track.videoId } }
             .distinctUntilChanged()
-            .flatMapLatest { (kept, ids) -> songRepository.collectionDownload(kept, ids) }
+            .flatMapLatest { (kept, ids) -> songRepository.collectionDownload(kept, ids, downloadUtils.queue.map { it.trackProgress }.distinctUntilChanged()) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(1000), CollectionDownload())
 
     fun updateBrowseId(browseId: String) {
