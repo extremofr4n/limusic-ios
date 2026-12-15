@@ -19,9 +19,9 @@ REQUIRED = {
 
 def verify(summary, name):
     count = 1 if name == PREFLIGHT else REQUIRED[name]
-    if (summary['passedTests'] != count or summary['totalTestCount'] != count
-            or summary['failedTests'] != 0 or summary.get('skippedTests', 0)
-            or summary.get('expectedFailures', 0)):
+    expected = dict(passedTests=count, totalTestCount=count, failedTests=0, skippedTests=0, expectedFailures=0)
+    if (summary.get('result') != 'Passed'
+            or any(type(summary.get(key)) is not int or summary[key] != value for key, value in expected.items())):
         raise ValueError(f'{name} must execute {count} passing tests with no failures or skips')
     return summary
 

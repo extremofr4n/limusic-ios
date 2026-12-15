@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import plistlib
 import shutil
+import struct
 import sys
 import re
 import xml.etree.ElementTree as ET
@@ -53,7 +54,7 @@ def source_policy(source):
 
 def verify_app_modes(info):
     if 'audio' not in info.get('UIBackgroundModes', []):
-        raise ValueError('Background audio entitlement declaration is missing from Info.plist')
+        raise ValueError('Background audio mode is missing from Info.plist')
     if not any('limusic' in entry.get('CFBundleURLSchemes', []) for entry in info.get('CFBundleURLTypes', [])):
         raise ValueError('Limusic deep-link scheme is missing from Info.plist')
 
@@ -99,10 +100,59 @@ def verify_app(app):
     verify_widget_plist(widget / 'Info.plist')
 
 
+def verify_device_executable(path):
+    """The device build explicitly requests a single arm64 slice."""
+    header = struct.Struct('<8I')
+    load_command = struct.Struct('<2I')
+    build_version = struct.Struct('<6I')
+    with path.open('rb') as binary:
+        raw = binary.read(header.size)
+        if len(raw) != header.size:
+            raise ValueError(f'{path}: missing Mach-O header')
+        magic, cpu, subtype, filetype, count, size, _, _ = header.unpack(raw)
+        # MH_MAGIC_64, CPU_TYPE_ARM64, non-arm64e subtype, MH_EXECUTE.
+        if magic != 0xFEEDFACF or cpu != 0x0100000C or (subtype & 0xFFFFFF) not in (0, 1) or filetype != 2:
+            raise ValueError(f'{path}: expected a single arm64 Mach-O executable')
+        if size > path.stat().st_size - header.size or count > size // load_command.size:
+            raise ValueError(f'{path}: invalid Mach-O load command table')
+        offset = 0
+        deployment = []
+        for _ in range(count):
+            binary.seek(header.size + offset)
+            raw = binary.read(load_command.size)
+            if len(raw) != load_command.size:
+                raise ValueError(f'{path}: truncated Mach-O load command')
+            command, length = load_command.unpack(raw)
+            if length < load_command.size or offset + length > size:
+                raise ValueError(f'{path}: invalid Mach-O load command size')
+            if command == 0x32:  # LC_BUILD_VERSION
+                binary.seek(header.size + offset)
+                raw = binary.read(build_version.size)
+                if length < build_version.size or len(raw) != build_version.size:
+                    raise ValueError(f'{path}: truncated Mach-O build version')
+                _, _, platform, minos, _, _ = build_version.unpack(raw)
+                deployment.append((platform, minos))
+            offset += length
+    if offset != size or deployment != [(2, 16 << 16)]:
+        raise ValueError(f'{path}: expected the iOS device platform and minimum OS 16.0, got {deployment}')
+
+
+def verify_device_app(app):
+    verify_app(app)
+    for bundle, executable in ((app, 'Limusic'), (app / 'PlugIns/LimusicWidget.appex', 'LimusicWidget')):
+        if (bundle / 'embedded.mobileprovision').exists():
+            raise ValueError(f'{bundle}: unexpected embedded provisioning profile')
+        for split_binary in (f'{executable}.debug.dylib', '__preview.dylib'):
+            if (bundle / split_binary).exists():
+                raise ValueError(f'{bundle}: unexpected separate development binary {split_binary}')
+        verify_device_executable(bundle / executable)
+
+
 if __name__=='__main__':
     try:
         if sys.argv[1]=='source': source_policy(Path(sys.argv[2]))
         elif sys.argv[1]=='widget-plist': verify_widget_plist(Path(sys.argv[2]))
         elif sys.argv[1]=='app': verify_app(Path(sys.argv[2]))
+        elif sys.argv[1]=='device': verify_device_app(Path(sys.argv[2]))
         else: verify(Path(sys.argv[2]),Path(sys.argv[3]))
     except (ValueError, KeyError, OSError, plistlib.InvalidFileException) as error: sys.exit(str(error))

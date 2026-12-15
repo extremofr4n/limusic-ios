@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import AVFoundation
+import AVFAudio
 import Foundation
 import XCTest
 

@@ -59,13 +59,13 @@ blocking calls and test launch. Full validation stops before Kotlin compilation
 if the probe fails, times out or has no usable test evidence.
 
 The manual `integrated-development-unverified` workflow compiles the same app,
-widget and all test bundles. It runs the early probe for diagnostics and
-records the outcome. The app EQ and crossfade rendering suites stay
-`not_run` in this workflow. Kotlin native tests, startup, offline completion,
-the DSP checks, widgets and packaging remain required. It does not depend on
-a particular HAL log message.
+widget and integrated test bundles. The separate audio probe and the app EQ
+and crossfade rendering suites are recorded as `not_run`. Kotlin native
+tests, startup, offline completion, DSP, widgets and packaging remain required.
+It links the device app before launching the hosted Swift suites, so a failed
+device link cannot consume those test minutes.
 
-The development output includes `Limusic-development-UNVERIFIED-<short-sha>.ipa`,
+The development output includes `ipa/Limusic-development-UNVERIFIED-<short-sha>.ipa`,
 an SHA-256 checksum and a manifest requiring physical iPhone acceptance. Only
 `integrated-native` can write `SUCCESS.txt`. The two workflows stay manual and
 require separate approval to run. The [reliability audit](ci/apple/INTEGRATED-RELIABILITY.md)

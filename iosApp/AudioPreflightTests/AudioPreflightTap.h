@@ -3,7 +3,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// Counts decoded PCM and forwards it untouched. Linked only into IntegratedNativeTests.
+/// Counts decoded PCM and forwards it untouched. Linked only into AudioPreflightTests.
 @interface AudioPreflightTap : NSObject
 @property(nonatomic, readonly) uint64_t frames;
 @property(nonatomic, readonly) OSStatus sourceStatus;

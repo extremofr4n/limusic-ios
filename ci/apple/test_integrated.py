@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import plistlib
+import struct
 import subprocess
 import sys
 import tempfile
@@ -39,12 +40,34 @@ class IntegratedTests(unittest.TestCase):
             with self.assertRaises(ValueError): v.source_policy(root)
     def test_required_native_swift_suites_cannot_be_substituted(self):
         for name,count in s.REQUIRED.items():
-            summary={'passedTests':count,'failedTests':0,'skippedTests':0,'totalTestCount':count}
+            summary = dict(passedTests=count, failedTests=0, skippedTests=0, expectedFailures=0,
+                           totalTestCount=count, result='Passed')
             self.assertEqual(s.verify(summary,name),summary)
             with self.assertRaises(ValueError):
                 s.verify(dict(summary,passedTests=0),name)
             with self.assertRaises(ValueError):
                 s.verify(dict(summary,skippedTests=1),name)
+            for key, value in (('expectedFailures', 1), ('result', 'Failed'), ('passedTests', True)):
+                with self.assertRaises(ValueError):
+                    s.verify(dict(summary, **{key: value}), name)
+            with self.assertRaises(ValueError):
+                s.verify({key: value for key, value in summary.items() if key != 'skippedTests'}, name)
+
+    def test_device_macho_checks_platform_and_deployment(self):
+        header = struct.pack('<8I', 0xFEEDFACF, 0x0100000C, 0, 2, 1, 24, 0, 0)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'executable'
+            for platform, minimum in ((2, 16), (7, 16), (2, 26)):
+                with self.subTest(platform=platform, minimum=minimum):
+                    path.write_bytes(header + struct.pack('<6I', 0x32, 24, platform, minimum << 16, 26 << 16, 0))
+                    if (platform, minimum) == (2, 16):
+                        v.verify_device_executable(path)
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'iOS device platform'):
+                            v.verify_device_executable(path)
+            path.write_bytes(header)
+            with self.assertRaisesRegex(ValueError, 'load command table'):
+                v.verify_device_executable(path)
 
     def test_development_plan_omits_only_rendering_suites(self):
         with tempfile.TemporaryDirectory() as folder:

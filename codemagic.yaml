@@ -18,12 +18,6 @@ workflows:
         - ~/.konan/dependencies
         - ~/.konan/kotlin-native-prebuilt-macos-aarch64-2.4.20
     scripts:
-      - &no_active_build
-        name: Refuse duplicate Apple builds
-        script: python3 ci/apple/validation.py no-active extremofr4n/limusic-ios
-      - &prepare_native_tools
-        name: Prepare native tools
-        script: python3 ci/apple/bounded_command.py 180 bash ci/apple/prepare-tools.sh
       - name: Test all integrated features then package one IPA
         script: bash ci/apple/validate_integrated.sh "$CM_BUILD_DIR"
     artifacts:
@@ -31,7 +25,7 @@ workflows:
       - /tmp/limusic-integrated-artifacts/*.json
       - /tmp/limusic-integrated-artifacts/*.log
       - /tmp/limusic-integrated-artifacts/*.tsv
-      - /tmp/limusic-integrated-artifacts/*.ipa
+      - /tmp/limusic-integrated-artifacts/ipa/*
       - /tmp/limusic-integrated-artifacts/common/**
       - /tmp/limusic-integrated-artifacts/airplay/**
       - /tmp/limusic-integrated-artifacts/romaji/**
@@ -54,8 +48,6 @@ workflows:
         LIMUSIC_NATIVE_OUTPUT: /tmp/limusic-development-artifacts
     cache: *native_cache
     scripts:
-      - *no_active_build
-      - *prepare_native_tools
       - name: Test non-rendering features and package an UNVERIFIED unsigned IPA
         script: bash ci/apple/validate_integrated.sh "$CM_BUILD_DIR" development
     artifacts:
@@ -63,7 +55,7 @@ workflows:
       - /tmp/limusic-development-artifacts/*.json
       - /tmp/limusic-development-artifacts/*.log
       - /tmp/limusic-development-artifacts/*.tsv
-      - /tmp/limusic-development-artifacts/*-UNVERIFIED-*.ipa
+      - /tmp/limusic-development-artifacts/ipa/*
       - /tmp/limusic-development-artifacts/common/**
       - /tmp/limusic-development-artifacts/airplay/**
       - /tmp/limusic-development-artifacts/romaji/**

@@ -36,18 +36,21 @@ this review. The branch retains the existing fixes and manual build policy.
   code, skips extraction on a timeout or incomplete bundle, and preserves
   extraction errors separately. A usable pass requires the exact test count
   and a successful xcodebuild exit.
-- The previous unverified workflow required one specific HAL signature. The
-  replacement development workflow attempts the independent probe, records its
-  status, and leaves app EQ and crossfade rendering `not_run`. It compiles
-  both the simulator and device products, requires all applicable native and
-  portable DSP gates, and labels the IPA and manifest `UNVERIFIED`. Release
-  acceptance still requires full integrated validation and physical iPhone tests.
+- The previous unverified workflow required one specific HAL signature, and
+  `18611f09` still failed development packaging if the stand-alone probe could
+  not build or its test-run file was missing. The probe now has its own XcodeGen
+  project and runs only in full validation. Development records it, EQ and
+  crossfade rendering as `not_run`. The app and widget still build for both
+  targets, with the same required non-rendering and portable DSP gates.
+  Release acceptance still requires full validation and physical iPhone tests.
 - Earlier tools, simulator boot, compilation and individual XCTest commands
   lacked consistent deadlines and timing output. The new logs include stage
   names, elapsed seconds, exit codes, and timeout diagnostics. Project generation,
   the plan interface, portable DSP and widget fixtures run before Gradle.
   An 80-minute script deadline leaves margin for Codemagic to publish evidence
-  under the 90-minute workflow cap.
+  under the 90-minute workflow cap. The timeout wrapper also covers a child
+  retaining a log pipe after its parent exits. Admission is checked once and
+  shares the bounded timeline with tool preparation.
 - Cache paths previously excluded Gradle's Maven resolution metadata. They now
   include it alongside artifact bodies, the checksum-pinned wrapper, and
   Kotlin/Native dependencies. Cache inventories show the actual paths and sizes
@@ -55,9 +58,18 @@ this review. The branch retains the existing fixes and manual build policy.
   outputs, credentials, DerivedData, or test evidence are cached.
 - Packaging now verifies source App Groups, the deep-link scheme, background
   audio declaration, app and widget identities, executable permissions, matching
-  versions and iOS 16 minimums. Device binaries must contain arm64, no embedded
-  provisioning profile, and pass ZIP integrity and checksum generation before
-  the IPA is exposed. Source entitlement checks do not certify sideload signing.
+  versions and iOS 16 minimums. The app and widget executable headers must
+  specify arm64 and the iOS device platform. The previous ARM64-only check
+  would also accept an ARM64 simulator slice. The earlier simulator log shows
+  a separate widget debug dylib. Both the app and widget now opt out of this
+  split, and packaging rejects those extra development binaries and embedded
+  profiles. The validated IPA, checksum and manifest are exposed together
+  under `ipa/` only after successful ZIP validation. Source entitlement checks
+  do not certify sideload signing.
+- Device Kotlin compilation now happens in the first Gradle pass. Development
+  links the iPhone app before Swift XCTest execution, and Xcode and its Gradle
+  subprocess receive bounded worker counts. Full validation still waits for
+  the rendering gates before linking the device package.
 - A speculative stream miss could make an immediate Next fail without a
   foreground attempt. Next now tries once for a transient miss, keeping existing
   handling for known refusals and global blocking. The offline resolver also
@@ -106,3 +118,34 @@ standalone target against Apple SDKs, link the integrated iPhone executable,
 or verify Apple code signing. Linux Android compilation remains partially
 blocked by HTTP 403 responses for the pinned PipePipe and BravePipe artifacts.
 Those JVM dependencies are distinct from the iOS distribution.
+
+## Adversarial review of `18611f09`
+
+Both modes check the source revision, GitHub build admission, installed Apple
+tools and SDKs, the generated app project, portable DSP and widget fixtures
+before starting the simulator. Full validation alone generates the separate
+probe project and requires PCM evidence. Development proceeds directly to the
+shared Kotlin gates and device link, then runs the required Swift suites.
+The final package is copied, revalidated, zipped, integrity-checked and
+checksummed before the IPA, checksum and status record are published together.
+
+The baseline timeout wrapper returned zero after 3.06 seconds against a
+one-second deadline when a command had already exited and its child still
+held the log pipe. Regression tests exercise that case and the reverse case,
+a live process that has closed both streams. The deadline covers the process
+group and its pipes. Simulator services and processes launched independently of
+that group still depend on the platform and Codemagic's outer deadline.
+
+The prior Xcode log contains both `LimusicWidget.debug.dylib` and
+`__preview.dylib` simulator link commands. The app already disabled the debug
+dylib, but the widget setting was missing. The iPhone artifact now rejects
+either extra development binary and checks its copied executables' platform
+load commands rather than accepting ARM64 alone. This intervention does not
+substitute for actual device linking or sideload signing.
+
+The ARM64 QuickJS archive's unresolved-symbol table contains C library,
+math, pthread, time and compiler-runtime symbols. This inspection found
+no direct Apple framework imports in that archive. The vendor object files
+still declare iOS 26.5, and symbol inspection does not certify Xcode 26.0.1
+device linking or execution on iOS 16. The published dependency, deployment
+target and physical acceptance criteria remain unchanged.

@@ -42,16 +42,11 @@ run_logged() {
     return "$status"
 }
 
-{
-    printf 'source=%s\npipeline=%s\nworkflow_mode=%s\nrollback=e8e0c5b69aae05dac7108ff80928c286ee2122b6\n' \
-        "$source_sha" "$source_sha" "$mode"
-    uname -m
-    xcodebuild -version
-    xcodegen --version
-    java -version
-} > "$output_dir/manifest.txt" 2>&1
+printf 'source=%s\npipeline=%s\nworkflow_mode=%s\nrollback=e8e0c5b69aae05dac7108ff80928c286ee2122b6\n' \
+    "$source_sha" "$source_sha" "$mode" > "$output_dir/manifest.txt"
 python3 "$pipeline_dir/verify_integrated.py" source "$source_dir"
-python3 "$pipeline_dir/validation.py" no-active extremofr4n/limusic-ios
+run_logged 75 "$output_dir/github-admission.log" python3 "$pipeline_dir/validation.py" no-active extremofr4n/limusic-ios
+run_logged 180 "$output_dir/prepare-tools.log" bash "$pipeline_dir/prepare-tools.sh"
 run_logged 20 "$output_dir/xcresulttool-help.log" xcrun xcresulttool get test-results summary --help
 if ! grep -Fq -- '--path' "$output_dir/xcresulttool-help.log"; then
     echo 'Selected Xcode lacks the xcresulttool summary --path interface.' >&2
@@ -67,9 +62,8 @@ import json
 import sys
 with open(sys.argv[1]) as log:
     project = json.load(log)["project"]
-    required = {"AudioPreflight", "Limusic"}
-    if not required.issubset(project["schemes"]):
-        raise SystemExit("Generated project is missing the AudioPreflight or Limusic scheme")
+    if "Limusic" not in project["schemes"]:
+        raise SystemExit("Generated project is missing the Limusic scheme")
 PY_PROJECT
 run_logged 30 "$output_dir/portable-dsp.log" python3 -m unittest discover -s scripts/tests -p test_equalizer_dsp.py
 run_logged 60 "$output_dir/widget-foundation-compile.log" swiftc \
@@ -80,7 +74,7 @@ run_logged 15 "$output_dir/widget-foundation.log" "$output_dir/widget-checks"
 "${bounded[@]}" 20 xcrun simctl list devices available --json > "$output_dir/simulators.json"
 simulator="$(python3 "$pipeline_dir/validation.py" simulator "$output_dir/simulators.json")"
 run_logged 300 "$output_dir/simulator-boot.log" xcrun simctl bootstatus "$simulator" -b
-simulator_build=(xcodebuild -project iosApp/Limusic.xcodeproj -configuration Debug
+simulator_build=(xcodebuild -project iosApp/Limusic.xcodeproj -configuration Debug -jobs 2
     -destination "platform=iOS Simulator,id=$simulator"
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="")
 unset TEST_RUNNER_LIMUSIC_AUDIO_TEST_HOST
@@ -92,23 +86,26 @@ for suite in EqualizerTests CrossfadeTests; do
     printf 'not_run\n' > "$output_dir/swift-features/$suite/status.txt"
 done
 printf 'not_run\n' > "$probe/status.txt"
-run_logged 150 "$probe/build.log" "${simulator_build[@]}" -scheme AudioPreflight \
-    -derivedDataPath "$output_dir/preflight-build" build-for-testing
-preflight_run="$(test_run_file "$output_dir/preflight-build/Build/Products")"
-audio_log_start="$(date '+%Y-%m-%d %H:%M:%S')"
-preflight_status=0
-run_xctest "$probe" "$preflight_run" AudioPreflightTests AudioRenderingPreflightTests \
-    60 normal || preflight_status=$?
-if [ "$preflight_status" -ne 0 ]; then
-    "${bounded[@]}" 10 xcrun simctl terminate "$simulator" com.simohypers.limusic.audio-preflight \
-        > "$probe/simulator-terminate.log" 2>&1 || true
-    predicate='eventMessage CONTAINS[c] "HALC_ProxyIOContext" OR (process == "coreaudiod" AND (messageType == error OR messageType == fault))'
-    "${bounded[@]}" 12 /usr/bin/log show --start "$audio_log_start" --style compact --predicate "$predicate" \
-        > "$probe/host-coreaudio.log" 2>&1 || true
-    "${bounded[@]}" 12 xcrun simctl spawn "$simulator" log show --start "$audio_log_start" --style compact --predicate "$predicate" \
-        > "$probe/simulator-coreaudio.log" 2>&1 || true
-    "${bounded[@]}" 12 system_profiler SPAudioDataType > "$probe/host-audio.log" 2>&1 || true
-    if [ "$mode" = full ]; then
+if [ "$mode" = full ]; then
+    (cd iosApp && run_logged 60 "$probe/xcodegen.log" xcodegen generate --spec audio-preflight.yml)
+    run_logged 150 "$probe/build.log" xcodebuild -project iosApp/LimusicAudioPreflight.xcodeproj \
+        -scheme AudioPreflight -configuration Debug -destination "platform=iOS Simulator,id=$simulator" \
+        -jobs 2 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+        -derivedDataPath "$output_dir/preflight-build" build-for-testing
+    preflight_run="$(test_run_file "$output_dir/preflight-build/Build/Products")"
+    audio_log_start="$(date '+%Y-%m-%d %H:%M:%S')"
+    preflight_status=0
+    run_xctest "$probe" "$preflight_run" AudioPreflightTests AudioRenderingPreflightTests \
+        60 normal || preflight_status=$?
+    if [ "$preflight_status" -ne 0 ]; then
+        "${bounded[@]}" 10 xcrun simctl terminate "$simulator" com.simohypers.limusic.audio-preflight \
+            > "$probe/simulator-terminate.log" 2>&1 || true
+        predicate='eventMessage CONTAINS[c] "HALC_ProxyIOContext" OR (process == "coreaudiod" AND (messageType == error OR messageType == fault))'
+        "${bounded[@]}" 12 /usr/bin/log show --start "$audio_log_start" --style compact --predicate "$predicate" \
+            > "$probe/host-coreaudio.log" 2>&1 || true
+        "${bounded[@]}" 12 xcrun simctl spawn "$simulator" log show --start "$audio_log_start" --style compact --predicate "$predicate" \
+            > "$probe/simulator-coreaudio.log" 2>&1 || true
+        "${bounded[@]}" 12 system_profiler SPAudioDataType > "$probe/host-audio.log" 2>&1 || true
         printf 'Audio preflight %s. Full validation stopped before Kotlin compilation. See %s\n' \
             "$(cat "$probe/status.txt")" "$probe" >&2
         exit 1
@@ -116,22 +113,33 @@ if [ "$preflight_status" -ne 0 ]; then
 fi
 
 export LIMUSIC_GRADLE_HEAP=4g
+export LIMUSIC_GRADLE_MAX_WORKERS=2
 export GRADLE_USER_HOME="${GRADLE_USER_HOME:-$HOME/.gradle}"
 export KONAN_DATA_DIR="${KONAN_DATA_DIR:-$HOME/.konan}"
-python3 "$pipeline_dir/build_cache_inventory.py" "$source_dir" > "$output_dir/cache-before.json"
+record_cache_inventory() {
+    local name="$1"
+    if "${bounded[@]}" 40 python3 "$pipeline_dir/build_cache_inventory.py" "$source_dir" \
+        > "$output_dir/$name.tmp" 2> "$output_dir/$name.log" &&
+        mv "$output_dir/$name.tmp" "$output_dir/$name.json"; then
+        return 0
+    else
+        printf 'Cache inventory unavailable. See %s.log\n' "$name" >&2
+    fi
+}
+record_cache_inventory cache-before
 # Stop on the first Gradle failure. Keep the existing named native suites and XML checks.
 kotlin_status=0
 run_logged 2700 "$output_dir/kotlin-native.log" ./gradlew \
     --no-daemon --no-configuration-cache --no-parallel --max-workers=2 \
     '-Dorg.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC -Dfile.encoding=UTF-8' \
     -PiosTestDeviceId="$simulator" \
-    :composeApp:compileKotlinIosSimulatorArm64 \
+    :composeApp:compileKotlinIosArm64 :composeApp:compileKotlinIosSimulatorArm64 \
     :common:iosSimulatorArm64Test \
     :domain:iosSimulatorArm64Test \
     :lyricsService:iosSimulatorArm64Test --tests '*JapaneseRomanizationTest*' --tests '*JapaneseNativeReadingTest*' \
     :data:iosSimulatorArm64Test --tests '*IosOffline*Test*' --tests '*IosRestoreInventoryTest*' \
     :composeApp:iosSimulatorArm64Test --tests '*AudioRoutePickerTest*' || kotlin_status=$?
-python3 "$pipeline_dir/build_cache_inventory.py" "$source_dir" > "$output_dir/cache-after-kotlin.json"
+record_cache_inventory cache-after-kotlin
 if [ "$kotlin_status" -ne 0 ]; then
     python3 "$pipeline_dir/verify_integrated.py" results "$source_dir" "$output_dir" || true
     exit "$kotlin_status"
@@ -145,6 +153,19 @@ with open(sys.argv[1]) as summary:
     if json.load(summary)["skipped"]:
         raise SystemExit("Skipped domain tests cannot pass")
 PY_DOMAIN
+
+build_device() {
+    run_logged 2400 "$output_dir/xcode-device.log" xcodebuild -project iosApp/Limusic.xcodeproj \
+        -scheme Limusic -configuration Debug -jobs 2 -sdk iphoneos -destination 'generic/platform=iOS' \
+        -derivedDataPath "$output_dir/device-build" \
+        ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" build
+    record_cache_inventory cache-after-device
+    app="$output_dir/device-build/Build/Products/Debug-iphoneos/Limusic.app"
+    python3 "$pipeline_dir/verify_integrated.py" device "$app"
+}
+if [ "$mode" = development ]; then
+    build_device
+fi
 
 run_logged 2400 "$output_dir/xcode-test-build.log" "${simulator_build[@]}" -scheme Limusic \
     -derivedDataPath "$output_dir/simulator-build" build-for-testing
@@ -161,36 +182,30 @@ while read -r bundle suite; do
     run_xctest "$output_dir/swift-features/$suite" "$integrated_run" "$bundle" "$suite" 90 "$host"
 done < "$output_dir/swift-test-plan.txt"
 
-run_logged 2400 "$output_dir/xcode-device.log" xcodebuild -project iosApp/Limusic.xcodeproj \
-    -scheme Limusic -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' \
-    -derivedDataPath "$output_dir/device-build" \
-    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" build
-python3 "$pipeline_dir/build_cache_inventory.py" "$source_dir" > "$output_dir/cache-after-device.json"
-app="$output_dir/device-build/Build/Products/Debug-iphoneos/Limusic.app"
-extension="$app/PlugIns/LimusicWidget.appex"
-python3 "$pipeline_dir/verify_integrated.py" app "$app"
-test ! -e "$app/embedded.mobileprovision"
-test ! -e "$extension/embedded.mobileprovision"
-lipo -verify_arch arm64 "$app/Limusic"
-lipo -verify_arch arm64 "$extension/LimusicWidget"
+if [ "$mode" = full ]; then
+    build_device
+fi
 ipa_name=Limusic-integrated-unsigned.ipa
 if [ "$mode" = development ]; then
     ipa_name="Limusic-development-UNVERIFIED-${source_sha:0:12}.ipa"
 fi
 package="$output_dir/package"
-mkdir -p "$package/Payload"
+publish="$package/publish"
+mkdir -p "$package/Payload" "$publish"
 run_logged 60 "$output_dir/package-copy.log" ditto "$app" "$package/Payload/Limusic.app"
+python3 "$pipeline_dir/verify_integrated.py" device "$package/Payload/Limusic.app"
 (cd "$package" && run_logged 120 "$output_dir/package-zip.log" zip -qry "$ipa_name" Payload)
 run_logged 60 "$output_dir/package-integrity.log" unzip -tq "$package/$ipa_name"
 (cd "$package" && shasum -a 256 "$ipa_name" > ipa-sha256.txt)
-mv "$package/ipa-sha256.txt" "$package/$ipa_name" "$output_dir/"
+mv "$package/ipa-sha256.txt" "$package/$ipa_name" "$publish/"
 if [ "$mode" = development ]; then
     {
         printf 'status=UNVERIFIED\nsource=%s\nartifact=%s\n' "$source_sha" "$ipa_name"
         printf 'simulator_audio_preflight=%s\n' "$(cat "$probe/status.txt")"
         printf 'equalizer_rendering=not_run\ncrossfade_rendering=not_run\n'
         printf 'non_rendering_native_tests=passed\nportable_dsp=passed\nphysical_iphone_acceptance=required\n'
-    } > "$output_dir/UNVERIFIED.txt"
+    } > "$publish/UNVERIFIED.txt"
 else
-    printf 'Native integrated tests and packaging passed for %s\n' "$source_sha" > "$output_dir/SUCCESS.txt"
+    printf 'Native integrated tests and packaging passed for %s\n' "$source_sha" > "$publish/SUCCESS.txt"
 fi
+mv "$publish" "$output_dir/ipa"

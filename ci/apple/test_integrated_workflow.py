@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import plistlib
 import shutil
+import struct
 import sys
 import xml.etree.ElementTree as ET
 
@@ -26,6 +27,11 @@ if tool == "uname":
     print("Darwin" if args == ["-s"] else "arm64")
 elif tool == "git":
     print("0" * 40)
+elif tool == "java":
+    print('openjdk version "21.0.8"')
+elif tool == "xcodegen":
+    if "audio-preflight.yml" in args and case == "preflight-generation-failure":
+        sys.exit(1)
 elif tool == "swiftc":
     executable = Path(args[args.index("-o") + 1])
     executable.write_text("#!/bin/sh\nexit 0\n")
@@ -72,7 +78,8 @@ elif tool == "xcodebuild":
         result.mkdir()
         (result / "Info.plist").touch()
         (result / "fixture.json").write_text(json.dumps(
-            dict(passedTests=count, totalTestCount=count, failedTests=0, skippedTests=0)))
+            dict(passedTests=count, totalTestCount=count, failedTests=0, skippedTests=0,
+                 expectedFailures=0, result="Passed")))
     elif "-derivedDataPath" in args:
         derived = Path(args[args.index("-derivedDataPath") + 1])
         products = derived / "Build/Products"
@@ -80,7 +87,10 @@ elif tool == "xcodebuild":
         if "build-for-testing" in args:
             (products / "Scheme.xctestrun").write_bytes(plistlib.dumps({"fixture": True}))
         if args[args.index("-scheme") + 1] == "AudioPreflight":
+            assert args[args.index("-project") + 1].endswith("LimusicAudioPreflight.xcodeproj")
             sys.exit(1 if case == "preflight-build-failure" else 0)
+        if "-sdk" in args and case == "device-link-failure":
+            sys.exit(65)
         app = products / ("Debug-iphoneos" if "-sdk" in args else "Debug-iphonesimulator") / "Limusic.app"
         widget = app / "PlugIns/LimusicWidget.appex"
         for folder, executable, suffix, package in (
@@ -88,7 +98,9 @@ elif tool == "xcodebuild":
         ):
             folder.mkdir(parents=True)
             binary = folder / executable
-            binary.write_text("fixture")
+            platform = 2 if "-sdk" in args and case != "simulator-as-device" else 7
+            binary.write_bytes(struct.pack("<8I", 0xFEEDFACF, 0x0100000C, 0, 2, 1, 24, 0, 0) +
+                               struct.pack("<6I", 0x32, 24, platform, 16 << 16, 26 << 16, 0))
             binary.chmod(0o755)
             info = dict(CFBundleName=executable, CFBundleExecutable=executable,
                         CFBundleIdentifier="com.simohypers.limusic" + suffix,
@@ -100,6 +112,8 @@ elif tool == "xcodebuild":
             if case == "packaging-failure" and "-sdk" in args and suffix:
                 info["MinimumOSVersion"] = "17.0"
             (folder / "Info.plist").write_bytes(plistlib.dumps(info))
+        if case == "widget-debug-dylib" and "-sdk" in args:
+            (widget / "LimusicWidget.debug.dylib").touch()
 elif tool == "ditto":
     shutil.copytree(args[0], args[1])
 '''
@@ -110,11 +124,16 @@ class IntegratedWorkflowTests(unittest.TestCase):
         scenarios = [
             ("full", "pass", True),
             ("full", "audio-hang", False),
-            ("development", "audio-hang", True),
-            ("development", "audio-launch-error", True),
+            ("full", "audio-launch-error", False),
+            ("full", "preflight-build-failure", False),
+            ("full", "preflight-generation-failure", False),
             ("development", "pass", True),
-            ("development", "preflight-build-failure", False),
+            ("development", "preflight-build-failure", True),
+            ("development", "preflight-generation-failure", True),
             ("development", "dependency-failure", False),
+            ("development", "device-link-failure", False),
+            ("development", "simulator-as-device", False),
+            ("development", "widget-debug-dylib", False),
             ("development", "swift-result-error", False),
             ("development", "packaging-failure", False),
         ]
@@ -161,7 +180,7 @@ class IntegratedWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode == 0, succeeds, result.stdout + result.stderr)
         logs = trace.read_text()
-        if 'gradlew' in logs:
+        if mode == 'full' and 'gradlew' in logs:
             self.assertLess(logs.index('AudioRenderingPreflightTests'), logs.index('gradlew'))
         if case == 'audio-hang':
             self.assertFalse(any('xcresulttool' in line and '/audio-preflight/Results.xcresult' in line
@@ -169,25 +188,32 @@ class IntegratedWorkflowTests(unittest.TestCase):
             if mode == 'full':
                 self.assertNotIn('gradlew', logs)
         if mode == 'development':
+            self.assertNotIn('AudioPreflight', logs)
+            self.assertNotIn('audio-preflight.yml', logs)
+            if succeeds:
+                self.assertLess(logs.index("'generic/platform=iOS'"), logs.index('test-without-building'))
             self.assertNotIn('-only-testing:IntegratedNativeTests/EqualizerTests', logs)
             self.assertNotIn('-only-testing:IntegratedNativeTests/CrossfadeTests', logs)
-        packages = list(output.glob('*.ipa'))
+        packages = list((output / 'ipa').glob('*.ipa'))
         self.assertEqual(bool(packages), succeeds)
-        self.assertEqual((output / 'SUCCESS.txt').exists(), succeeds and mode == 'full')
+        self.assertEqual((output / 'ipa/SUCCESS.txt').exists(), succeeds and mode == 'full')
         if succeeds and mode == 'development':
             self.assertIn('UNVERIFIED', packages[0].name)
-            manifest = (output / 'UNVERIFIED.txt').read_text()
-            preflight = {'audio-hang': 'timed_out', 'audio-launch-error': 'result_unavailable'}.get(case, 'passed')
-            self.assertIn(f'simulator_audio_preflight={preflight}', manifest)
+            manifest = (output / 'ipa/UNVERIFIED.txt').read_text()
+            self.assertIn('simulator_audio_preflight=not_run', manifest)
             self.assertIn('equalizer_rendering=not_run\ncrossfade_rendering=not_run', manifest)
         if succeeds:
             subprocess.run(['shasum', '-a', '256', '-c', 'ipa-sha256.txt'],
-                           cwd=output, check=True, capture_output=True)
+                           cwd=output / 'ipa', check=True, capture_output=True)
         expected_log = {
             'preflight-build-failure': 'audio-preflight/build.log',
+            'preflight-generation-failure': 'audio-preflight/xcodegen.log',
             'dependency-failure': 'kotlin-native.log',
+            'device-link-failure': 'xcode-device.log',
+            'simulator-as-device': 'xcode-device.log',
+            'widget-debug-dylib': 'xcode-device.log',
             'swift-result-error': 'swift-features/WidgetPublisherTests/xcresulttool.log',
             'packaging-failure': 'xcode-device.log',
         }.get(case)
-        if expected_log:
+        if expected_log and not succeeds:
             self.assertTrue((output / expected_log).exists(), result.stdout + result.stderr)
