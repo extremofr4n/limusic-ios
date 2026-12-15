@@ -1,9 +1,8 @@
 # iPhone playback latency
 
-Compare integration commit `c694b4191227a7062d3292ad4f96d2f8ad792a60` with
-this independently reviewable playback change. Before and after values require
-physical iPhone measurements. This Linux workspace has no Apple runtime or
-connected iPhone. The targets below remain unverified.
+Compare upstream `4cba4dd3092b57c757bfaf096c81552ab80f8697` with the final
+`integration/upstream-next` candidate. Before and after values require physical
+iPhone measurements.
 
 | Scenario | Timing | Target | Baseline | Updated |
 | --- | --- | ---: | --- | --- |
@@ -24,7 +23,7 @@ Interleave revisions across at least 20 attempts per scenario and report median,
 - Use tracks without saved format rows or downloads for uncached trials. Keep
   track selection and network conditions comparable across revisions.
 - For Next, allow the preceding track to play long enough for preparation. The
-  updated logs identify completed preroll with `source=preloaded`. Record failed
+  candidate logs identify completed preroll with `source=preloaded`. Record failed
   or incomplete preparation as well. Repeat rapid skips separately to check
   cancellation and ensure a superseded track never plays or updates the UI.
 - For downloaded playback, disable network access after downloading and use a
@@ -59,8 +58,8 @@ an unused standby. The hard link for a deck already rendering survives until
 that deck stops, including during an overlap. Rate changes and manual skips
 respect the EQ attachment before output starts.
 
-Preloading holds at most one standby and one upstream in-flight next-track resolution. A
-non-overlapping preroll has an eight-second preparation window after item
-creation. The one-second forward buffer is an AVPlayer preference. The upstream persisted format cache remains the only reusable URL cache. Measure
-peak memory and real buffer residency on device during rapid skipping,
-foreground and background transitions, and high-bitrate playback.
+The warmup resolves up to two URLs through the existing persisted format cache.
+It prepares one standby item, with an eight-second preroll deadline and a
+one-second preferred forward buffer. Measure peak memory and actual buffer
+residency on device during rapid skipping, foreground and background
+transitions, and high-bitrate playback.

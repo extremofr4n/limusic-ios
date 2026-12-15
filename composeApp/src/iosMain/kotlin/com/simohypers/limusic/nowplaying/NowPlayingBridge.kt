@@ -1,6 +1,7 @@
 package com.simohypers.limusic.nowplaying
 
 import com.simohypers.limusic.common.AppVisible
+import com.simohypers.limusic.data.mediaservice.retainedOfflineArtwork
 import com.simohypers.limusic.domain.data.player.LiveStreamRegistry
 import com.simohypers.limusic.domain.mediaservice.handler.MediaPlayerHandler
 import com.simohypers.limusic.domain.mediaservice.handler.PlayerEvent
@@ -11,8 +12,10 @@ import com.simohypers.limusic.network.platformHttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsBytes
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -32,6 +35,7 @@ import platform.CoreGraphics.CGSizeMake
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
+import platform.Foundation.NSURL
 import platform.MediaPlayer.MPChangePlaybackPositionCommandEvent
 import platform.MediaPlayer.MPMediaItemArtwork
 import platform.MediaPlayer.MPMediaItemPropertyAlbumTitle
@@ -91,6 +95,7 @@ internal object NowPlayingBridge {
     private var handler: MediaPlayerHandler? = null
 
     private var artworkUrl: String? = null
+    private var artworkJob: Job? = null
     private var artwork: MPMediaItemArtwork? = null
     private var widgetImage: UIImage? = null
     private var widgetObserver: NowPlayingWidgetObserver? = null
@@ -149,6 +154,7 @@ internal object NowPlayingBridge {
         val item = state.mediaItem
         val center = MPNowPlayingInfoCenter.defaultCenter()
         if (item.mediaId.isEmpty()) {
+            refreshArtwork(h, null)
             widgetObserver?.update(null, null, null)
             center.nowPlayingInfo = null
             center.playbackState = MPNowPlayingPlaybackStatePaused
@@ -206,18 +212,23 @@ internal object NowPlayingBridge {
     ) {
         val normalized = url?.takeIf { it.isNotBlank() }?.replaceFirst("http://", "https://")
         if (normalized == artworkUrl) return
+        artworkJob?.cancel()
         artworkUrl = normalized
         artwork = null
         widgetImage = null
         if (normalized == null) return
-        scope.launch {
-            // Ktor rather than NSData's loader: the pinned client already has the cookies and the
-            // User-Agent YouTube expects, and this runs off the main thread.
-            val image =
-                withContext(Dispatchers.Default) {
-                    runCatching { platformHttpClient().get(normalized).bodyAsBytes().toUIImage() }
-                        .getOrNull()
+        artworkJob = scope.launch {
+            val image = withContext(Dispatchers.Default) {
+                try {
+                    val localImage = retainedOfflineArtwork(requireNotNull(url))
+                        ?.let { NSURL.URLWithString(it) }?.path?.let { UIImage.imageWithContentsOfFile(it) }
+                    localImage ?: platformHttpClient().get(normalized).bodyAsBytes().toUIImage()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
                 }
+            }
             if (artworkUrl != normalized) return@launch
             if (image == null) {
                 Logger.w(TAG, "artwork could not be decoded")

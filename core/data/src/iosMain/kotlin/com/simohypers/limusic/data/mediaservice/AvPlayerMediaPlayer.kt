@@ -162,6 +162,7 @@ private data class ResolvedStream(
     val durationMs: Long,
     val offlineId: String? = null,
     val expiresAt: LocalDateTime? = null,
+    val fromFormatCache: Boolean = false,
 )
 
 /**
@@ -730,11 +731,14 @@ internal class AvPlayerMediaPlayer(
         val readyDeck = prepared?.takeIf {
             fadeJob == null && positionMs == 0L && it.slot == slot && validDeck(it) && it.prerolled
         }
-        val warmed = warmingUrl?.takeIf {
-            warmingSlot == slot && warmRevision == IosOfflineStore.playbackRevision.value
-        }
+        val warmed = if (warmRevision == IosOfflineStore.playbackRevision.value) {
+            when {
+                warmingSlot == slot -> warmingUrl.also { warmingUrl = null }
+                warmingSecondSlot == slot -> secondWarmJob.also { secondWarmJob = null }
+                else -> null
+            }
+        } else null
         if (readyDeck != null) prepared = null
-        if (warmed != null) warmingUrl = null
         invalidateWarmup()
         clearStartupMeasurement()
         startupMark = if (play) TimeSource.Monotonic.markNow() else null
@@ -815,7 +819,8 @@ internal class AvPlayerMediaPlayer(
         if (stopped || !_playWhenReady || !itemHasPlayed || !isPlaying) return
         val slots = nextSlots()
         val next = slots.firstOrNull() ?: return
-        if (warmingSlot == next || blockedWarmSlot == next) return
+        if (blockedWarmSlot == next) return
+        if (warmingSlot == next && prepared?.resolved?.expiresAt?.let { it <= now() } != true) return
         invalidateWarmup()
         warmingSlot = next
         warmRevision = IosOfflineStore.playbackRevision.value
@@ -832,10 +837,11 @@ internal class AvPlayerMediaPlayer(
         // in flight, and avoid tying the second lookup to AVPlayer preroll completion.
         val second = slots.getOrNull(1) ?: return
         warmingSecondSlot = second
-        secondWarmJob = scope.launch {
+        if (second.mediaId == next.mediaId && second.uri == next.uri) return
+        secondWarmJob = scope.async {
             resolving.join()
-            val item = items.getOrNull(second.index)?.takeIf { queueSlot(second.index) == second } ?: return@launch
-            if (second.mediaId != next.mediaId || second.uri != next.uri) resolveSafely(item, allowOffline = true)
+            val item = items.getOrNull(second.index)?.takeIf { queueSlot(second.index) == second } ?: return@async null
+            resolveSafely(item, allowOffline = true)
         }
     }
 
@@ -845,7 +851,7 @@ internal class AvPlayerMediaPlayer(
 
     private fun sourceId(item: GenericMediaItem): String = item.uri?.takeIf { it.isNotBlank() } ?: item.mediaId
 
-    private var secondWarmJob: Job? = null
+    private var secondWarmJob: Deferred<ResolvedStream?>? = null
 
     private suspend fun prepareDeck(slot: QueueSlot, stream: ResolvedStream) {
         var lease: String? = null
@@ -1010,6 +1016,7 @@ internal class AvPlayerMediaPlayer(
             while (prepared === deck && isActive) {
                 delay(20)
                 if (!_playWhenReady) {
+                    delay(150)
                     lastProgress = TimeSource.Monotonic.markNow()
                     continue
                 }
@@ -1130,7 +1137,7 @@ internal class AvPlayerMediaPlayer(
         val cachedUrl = if (isVideo) cached?.videoUrl else cached?.audioUrl
         if (cached != null && cachedUrl != null && cached.expiredTime > now()) {
             Logger.d("AvPlayer", "cached stream for $videoId (itag ${cached.itag})")
-            return ResolvedStream(withoutRange(cachedUrl), cached.durationMs(), expiresAt = cached.expiredTime)
+            return ResolvedStream(withoutRange(cachedUrl), cached.durationMs(), expiresAt = cached.expiredTime, fromFormatCache = true)
         }
 
         val fresh =
@@ -1174,7 +1181,7 @@ internal class AvPlayerMediaPlayer(
      */
     private fun formatCacheKey(item: GenericMediaItem?): String? {
         val raw = item?.uri?.takeIf { it.isNotBlank() } ?: item?.mediaId ?: return null
-        if (raw.startsWith("http://") || raw.startsWith("https://") || raw.startsWith("file://")) return null
+        if (raw.startsWith("http://") || raw.startsWith("https://") || raw.startsWith("file://") || raw.startsWith("/")) return null
         return raw
     }
 
@@ -1224,7 +1231,8 @@ internal class AvPlayerMediaPlayer(
         val nsUrl = playerURL(stream.url) ?: return false
         startupSource = when {
             lease != null -> "download"
-            stream.expiresAt != null -> "signed-stream"
+            stream.fromFormatCache -> "cached-stream"
+            stream.expiresAt != null -> "uncached-stream"
             else -> "direct"
         }
         startupMark?.let { Logger.i("PlaybackLatency", "source=$startupSource resolved_ms=${it.elapsedNow().inWholeMilliseconds}") }
@@ -1405,6 +1413,7 @@ internal class AvPlayerMediaPlayer(
     }
 
     private fun detachItemObserver() {
+        effectsReady = false
         effectTimeout?.cancel()
         effectTimeout = null
         effectsVersion++
