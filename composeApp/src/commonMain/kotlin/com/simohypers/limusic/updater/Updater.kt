@@ -41,7 +41,7 @@ import kotlin.time.Duration.Companion.hours
 
 private const val TAG = "Updater"
 private const val GITHUB_ANDROID = "https://api.github.com/repos/SimoHypers/limusic-android"
-private const val GITHUB_IOS = "https://api.github.com/repos/exlgame/limusic-ios"
+private const val GITHUB_IOS = "https://api.github.com/repos/extremofr4n/limusic-ios"
 
 /**
  * Where this build reads release notes and update checks. The iOS port is published from its own
@@ -159,7 +159,7 @@ object Updater {
                 val version = release.tag.removePrefix("v").takeIf(::isVersion) ?: return@mapNotNull null
                 if (ios) {
                     // The IPA is not installed by the app: the release page is the whole answer.
-                    val ipa = release.assets.firstOrNull { it.name.endsWith(".ipa") } ?: return@mapNotNull null
+                    val ipa = release.assets.firstOrNull { it.name.endsWith(".ipa") && !it.name.contains("UNVERIFIED", ignoreCase = true) } ?: return@mapNotNull null
                     AvailableUpdate(version, pageUrl = release.pageUrl ?: ipa.url)
                 } else {
                     val apk =

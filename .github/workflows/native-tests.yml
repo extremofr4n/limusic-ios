@@ -6,7 +6,7 @@ name: Native DSP tests
 on:
   push:
     # Integration candidates use the manually approved Codemagic workflows.
-    branches-ignore: [integration/upstream-next]
+    branches-ignore: [integration/upstream-next, integration/phase-2]
     paths:
       - "iosApp/Limusic/Audio/**"
       - "scripts/tests/**"
@@ -23,6 +23,7 @@ permissions:
 
 jobs:
   equalizer-dsp:
+    if: github.event_name != 'pull_request' || github.head_ref != 'integration/phase-2' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

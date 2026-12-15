@@ -16,7 +16,8 @@ class Listen(
     var playedAt: Long? = null
         private set
 
-    private var heard = 0.0
+    var heard = 0.0
+        private set
     private var saved = 0.0
     private var last: Double? = null
 
@@ -29,12 +30,15 @@ class Listen(
         duration: Double,
         wall: Double,
         nowSecs: Long,
+        rate: Double = 1.0,
     ): Long? {
         last?.let {
             val step = pos - it
-            // Anything else is a seek. The bound grows with the gap so a late screen-off tick, or
-            // up to double speed, still counts.
-            if (step > 0 && step < 1.0 + wall * 2.5) heard += step
+            val speed = rate.takeIf { it.isFinite() && it > 0 } ?: 1.0
+            // Real audible time excludes stalls and discontinuities, even above double speed.
+            if (wall > 0 && step > 0 && step <= 0.5 + wall * speed * 1.25) {
+                heard += (step / speed).coerceAtMost(wall)
+            }
         }
         last = pos
         if (playedAt == null) {
@@ -44,6 +48,8 @@ class Listen(
         }
         return if (heard - saved >= 30.0) save() else null
     }
+
+    fun discontinuity() { last = null }
 
     /** Paused, or the play is over: the seconds to write, if it counts and has heard more since. */
     fun flush(): Long? = if (playedAt != null && heard > saved) save() else null

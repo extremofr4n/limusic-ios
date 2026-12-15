@@ -28,3 +28,9 @@ Status describes the inspected source. iPhone acceptance remains a separate gate
 | 20 | Playlist import/export | Import present. iOS Settings retains playlist import and has a native file picker backed by the common importer. A paired iOS playlist exporter was not found. Define an export format and round-trip behavior with the importer. |
 
 [Upstream README and roadmap](https://github.com/exlgame/limusic-ios/blob/4cba4dd3092b57c757bfaf096c81552ab80f8697/README.md) · [Upstream shared UI](https://github.com/exlgame/limusic-ios/tree/4cba4dd3092b57c757bfaf096c81552ab80f8697/composeApp/src/commonMain/kotlin/com/simohypers/limusic) · [Upstream shared playback](https://github.com/exlgame/limusic-ios/tree/4cba4dd3092b57c757bfaf096c81552ab80f8697/core/data/src/commonMain/kotlin/com/simohypers/limusic/data/mediaservice)
+
+## Phase 2 implementation
+
+The selected implementation is tracked in the [Phase 2 candidate notes](PHASE-2.md).
+Dedicated Siri/Shortcuts features, lock-screen widgets, playlist folders, expanded haptics,
+a yearly recap, custom smart playlists and playlist export remain outside this release.

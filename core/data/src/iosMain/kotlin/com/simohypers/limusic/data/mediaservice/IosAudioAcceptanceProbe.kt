@@ -16,12 +16,13 @@ import kotlinx.coroutines.flow.flowOf
 /** Hosted-test seam: exercises the actual backend, with immutable configuration flows.
  * No UI or network endpoint invokes it. Uses fresh local fixtures and restores video ownership.
  */
-class IosAudioAcceptanceProbe(crossfade: Boolean) {
+class IosAudioAcceptanceProbe(crossfade: Boolean, nativeQueue: Boolean) {
     private val previous = IosPlayback.player
     private val backend = AvPlayerMediaPlayer(LocalFixtureStreams, DataStoreManagerImpl(FixturePreferences),
         fadeEnabledChanges = flowOf(if (crossfade) DataStoreManager.TRUE else DataStoreManager.FALSE),
         fadeDurationChanges = flowOf(1000),
-        skipAlbumChanges = flowOf(DataStoreManager.FALSE))
+        skipAlbumChanges = flowOf(DataStoreManager.FALSE),
+        continuousPlaybackChanges = flowOf(nativeQueue))
     var transitions: Int = 0
         private set
     var error: String? = null
@@ -38,6 +39,7 @@ class IosAudioAcceptanceProbe(crossfade: Boolean) {
     val overlapping: Boolean get() = backend.overlapping
     val activeItem get() = backend.activeItem
     val standbyItem get() = backend.standbyItem
+    val standbyUsesNativeQueue get() = backend.standbyUsesNativeQueue
     val standbyReady get() = backend.standbyReady
     fun enableReferenceEqualizer() = backend.setEqualizer(List(10) { if (it == 5) 6f else 0f }, -6f)
     fun start(url: String) = backend.setQueue(listOf(
@@ -66,6 +68,7 @@ private object FixturePreferences : DataStore<Preferences> {
 }
 
 private object LocalFixtureStreams : StreamRepository {
+    override suspend fun resolveOfflineAudio(settings: DataStoreManager, videoId: String) = null
     private fun unexpectedLookup(): Nothing = error("Audio fixtures must use local file URLs")
 
     override suspend fun insertNewFormat(newFormat: NewFormatEntity) = unexpectedLookup()

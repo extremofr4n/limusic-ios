@@ -171,4 +171,13 @@ class ScrobbleTest {
         assertEquals(null, patternError(""))
         assertTrue(patternError("(unclosed") != null)
     }
+
+    @Test
+    fun lastfmEligibilityRequiresActuallyHeardTimeAndKnownDuration() {
+        val options = ScrobbleConfig(percent = 1, minutes = 1)
+        assertFalse(eligibleScrobble(100.0, 0.0, options))
+        assertFalse(eligibleScrobble(25.0, 29.0, options))
+        assertFalse(eligibleScrobble(59.0, 120.0, options))
+        assertTrue(eligibleScrobble(60.0, 120.0, options))
+    }
 }

@@ -94,7 +94,7 @@ class LocalPlaylistViewModel(
             .distinctUntilChanged()
             .flatMapLatest { (id, kept) ->
                 if (kept) {
-                    localPlaylistRepository.listTrackFlow(id).flatMapLatest { ids -> songRepository.collectionDownload(true, ids) }
+                    localPlaylistRepository.listTrackFlow(id).flatMapLatest { ids -> songRepository.collectionDownload(true, ids, downloadUtils.queue.map { it.trackProgress }.distinctUntilChanged()) }
                 } else {
                     flowOf(CollectionDownload())
                 }

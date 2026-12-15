@@ -20,7 +20,10 @@ data class CollectionDownload(
     val active: Int = 0,
     val refused: Int = 0,
     val refusedSongs: List<SongEntity> = emptyList(),
-)
+    val activeProgress: Float = 0f,
+) {
+    val progress: Float get() = ((downloaded + activeProgress) / (total - refused).coerceAtLeast(1)).coerceIn(0f, 1f)
+}
 
 /**
  * What the downloader is working through: [done] and [failed] since the queue last ran dry,
@@ -40,4 +43,8 @@ data class DownloadQueue(
     val blocked: String? = null,
     /** iOS restoration failed; Resume retries the closed barrier before starting transfers. */
     val restorationFailed: Boolean = false,
+    val latestFailure: DownloadFailure? = null,
+    val trackProgress: Map<String, Float> = emptyMap(),
 )
+
+enum class DownloadFailure { SOURCE, NETWORK, SERVER, STORAGE, INTEGRITY }

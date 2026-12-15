@@ -60,6 +60,7 @@ fun integratedAudioCapabilities(): String = listOf(
     "storageStats" to com.simohypers.limusic.expect.PlatformCapabilities.storageStats,
     "crossfade" to com.simohypers.limusic.expect.PlatformCapabilities.crossfade,
     "equalizer" to com.simohypers.limusic.expect.PlatformCapabilities.equalizer,
+    "volumeNormalization" to com.simohypers.limusic.expect.PlatformCapabilities.volumeNormalization,
 ).joinToString(";") { "${it.first}=${it.second}" }
 
 interface NativePlayerProbe {
@@ -72,6 +73,7 @@ interface NativePlayerProbe {
     val activeItem: AVPlayerItem?
     val standbyItem: AVPlayerItem?
     val standbyReady: Boolean
+    val standbyUsesNativeQueue: Boolean
     fun start(url: String)
     fun enableReferenceEqualizer()
     fun pause()
@@ -84,8 +86,8 @@ interface NativePlayerProbe {
 }
 
 /** Called only by the hosted XCTest fixture; no second player is constructed by app flows. */
-fun createNativePlayerProbe(crossfade: Boolean): NativePlayerProbe {
-    val probe = IosAudioAcceptanceProbe(crossfade)
+fun createNativePlayerProbe(crossfade: Boolean, nativeQueue: Boolean): NativePlayerProbe {
+    val probe = IosAudioAcceptanceProbe(crossfade, nativeQueue)
     return object : NativePlayerProbe {
         override val position get() = probe.position
         override val nextPosition get() = probe.nextPosition
@@ -96,6 +98,7 @@ fun createNativePlayerProbe(crossfade: Boolean): NativePlayerProbe {
         override val activeItem get() = probe.activeItem
         override val standbyItem get() = probe.standbyItem
         override val standbyReady get() = probe.standbyReady
+        override val standbyUsesNativeQueue get() = probe.standbyUsesNativeQueue
         override fun start(url: String) = probe.start(url)
         override fun enableReferenceEqualizer() = probe.enableReferenceEqualizer()
         override fun pause() = probe.pause()

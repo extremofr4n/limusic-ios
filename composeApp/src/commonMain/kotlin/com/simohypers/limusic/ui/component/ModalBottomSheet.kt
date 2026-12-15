@@ -2082,7 +2082,7 @@ fun CollectionDownloadSheet(
         SongMenuHeader(thumbnail, title, stringResource(Res.string.download_progress_text, download.downloaded, download.total), liked = null)
         if (download.downloaded < wanted) {
             LinearProgressIndicator(
-                progress = { download.downloaded.toFloat() / wanted.coerceAtLeast(1) },
+                progress = { download.progress },
                 modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
                 color = accent,
                 trackColor = accent.copy(alpha = 0.16f),

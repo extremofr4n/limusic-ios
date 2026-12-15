@@ -218,6 +218,7 @@ interface SongRepository {
 fun SongRepository.collectionDownload(
     kept: Boolean,
     list: List<String>,
+    trackProgress: Flow<Map<String, Float>> = flowOf(emptyMap()),
 ): Flow<CollectionDownload> {
     // A song in a playlist twice is one file: counted twice, "191 of 192" never reaches the end.
     val videoIds = list.distinct()
@@ -231,8 +232,10 @@ fun SongRepository.collectionDownload(
                 .map { refusals -> videoIds.filter { it in refusals } }
                 .distinctUntilChanged()
                 .flatMapLatest { ids -> if (ids.isEmpty()) flowOf(ids to emptyList()) else getSongsByListVideoId(ids).map { ids to it } }
-        combine(downloadCount(videoIds), refused) { count, (ids, songs) ->
-            CollectionDownload(true, videoIds.size, count.downloaded, count.active, ids.size, songs)
+        val membership = videoIds.toSet()
+        combine(downloadCount(videoIds), refused, trackProgress) { count, (ids, songs), progress ->
+            val incoming = progress.entries.sumOf { (id, fraction) -> if (id in membership) fraction.toDouble() else 0.0 }.toFloat()
+            CollectionDownload(true, videoIds.size, count.downloaded, count.active, ids.size, songs, incoming)
         }
     }
 }

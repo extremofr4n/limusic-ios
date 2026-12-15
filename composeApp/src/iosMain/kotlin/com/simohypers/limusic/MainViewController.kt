@@ -214,3 +214,9 @@ interface BackgroundDownloadCompletion {
 
 /** A hosted test must distinguish the real app from the boot-error fallback controller. */
 fun nativeStartupSucceeded(): Boolean = booted && bootFailure == null
+
+
+/** Shared reachability state for bounded offline playback bookkeeping and retries. */
+fun updateNativeConnectivity(hasNetwork: Boolean) {
+    com.simohypers.limusic.common.Connectivity.update(1L.takeIf { hasNetwork }, validated = hasNetwork)
+}

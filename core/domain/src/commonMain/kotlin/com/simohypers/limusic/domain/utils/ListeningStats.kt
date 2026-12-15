@@ -17,7 +17,7 @@ import kotlin.time.Instant
 // Desktop's stats page (#396, stats.rs and stats.ts): how much, what and when, worked out from the
 // listening log on every visit. Plays from linked devices that share history are in the log too.
 
-enum class StatsRange { WEEK, MONTH, YEAR, ALL }
+enum class StatsRange { DAY, WEEK, MONTH, YEAR, ALL }
 
 data class StatsBar(
     /** The day, or the 1st of the month for a monthly bar. */
@@ -87,6 +87,7 @@ fun rangeStart(
     zone: TimeZone,
 ): Long =
     when (range) {
+        StatsRange.DAY -> today
         StatsRange.WEEK -> today.minus(6, DateTimeUnit.DAY)
         StatsRange.MONTH -> today.minus(29, DateTimeUnit.DAY)
         StatsRange.YEAR -> LocalDate(today.year, today.month, 1).minus(11, DateTimeUnit.MONTH)

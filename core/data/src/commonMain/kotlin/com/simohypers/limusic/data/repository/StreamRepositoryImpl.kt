@@ -5,6 +5,8 @@ import com.simohypers.limusic.common.MERGING_DATA_TYPE
 import com.simohypers.limusic.common.QUALITY
 import com.simohypers.limusic.common.STREAM_QUALITY
 import com.simohypers.limusic.common.VIDEO_QUALITY
+import com.simohypers.limusic.common.offlineRequestUrl
+import com.simohypers.limusic.common.offlineSignedLength
 import com.simohypers.limusic.data.db.datasource.LocalDataSource
 import com.simohypers.limusic.data.mapping.toTrack
 import com.simohypers.limusic.data.player.playsWebmOpus
@@ -18,6 +20,7 @@ import com.simohypers.limusic.domain.extension.isBefore
 import com.simohypers.limusic.domain.extension.now
 import com.simohypers.limusic.domain.extension.plusSeconds
 import com.simohypers.limusic.domain.manager.DataStoreManager
+import com.simohypers.limusic.domain.repository.OfflineAudioSource
 import com.simohypers.limusic.domain.repository.PlaybackPing
 import com.simohypers.limusic.domain.repository.StreamRepository
 import com.simohypers.limusic.domain.utils.Resource
@@ -34,6 +37,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.IOException
@@ -62,7 +66,22 @@ internal class StreamRepositoryImpl(
         isDownloading: Boolean,
         isVideo: Boolean,
         muxed: Boolean,
-    ): Flow<String?> =
+    ): Flow<String?> = resolveStream(dataStoreManager, videoId, isDownloading, isVideo, muxed).map { it?.url }
+
+    override suspend fun resolveOfflineAudio(settings: DataStoreManager, videoId: String): OfflineAudioSource? =
+        resolveStream(settings, videoId, isDownloading = true, isVideo = false, muxed = false, offlineAudio = true)
+            .first()?.let { OfflineAudioSource(it.url, it.bytes, it.itag) }
+
+    private class Resolution(val url: String, val itag: Int = 0, val bytes: Long? = null)
+
+    private fun resolveStream(
+        dataStoreManager: DataStoreManager,
+        videoId: String,
+        isDownloading: Boolean,
+        isVideo: Boolean,
+        muxed: Boolean,
+        offlineAudio: Boolean = false,
+    ): Flow<Resolution?> =
         flow {
             val itag =
                 if (isDownloading) {
@@ -71,7 +90,10 @@ internal class StreamRepositoryImpl(
                     STREAM_QUALITY.itagOf(dataStoreManager.quality.first())
                 }
             val videoItag =
-                if (!muxed) {
+                if (offlineAudio) {
+                    // This path selects only an AAC rendition. Avoid reading video settings.
+                    ITAG.VIDEO_360P
+                } else if (!muxed) {
                     VIDEO_QUALITY.itags.getOrNull(
                         VIDEO_QUALITY.items.indexOf(
                             if (isDownloading) {
@@ -106,7 +128,7 @@ internal class StreamRepositoryImpl(
                         // that it is live from LiveStreamRegistry, recorded just above.
                         val liveHlsUrl = response.streamingData?.hlsManifestUrl
                         Logger.i("Stream", "$videoId: live stream, HLS URL ${if (liveHlsUrl == null) "missing" else "found"}")
-                        emit(liveHlsUrl)
+                        emit(liveHlsUrl?.takeUnless { offlineAudio }?.let { Resolution(it) })
                         return@onSuccess
                     }
                     val hlsAudio = response.isHlsAudioFallback
@@ -117,7 +139,7 @@ internal class StreamRepositoryImpl(
                         // read the playlist as a file. A download or a video picture has no use for it.
                         val usable = !isDownloading && !isVideo && !muxed
                         Logger.i("Stream", "$videoId: files cut off, ${if (usable) "audio from the HLS fallback" else "HLS fallback not used for a download or video"}")
-                        emit(response.streamingData?.hlsManifestUrl?.takeIf { usable })
+                        emit(response.streamingData?.hlsManifestUrl?.takeIf { usable }?.let { Resolution(it) })
                         return@onSuccess
                     }
                     Logger.d(
@@ -167,9 +189,21 @@ internal class StreamRepositoryImpl(
                                 playableAudio.maxByOrNull { it.bitrate }
                             } else {
                                 playableAudio
-                                    .filter { it.mimeType?.startsWith("audio/mp4") == true }
+                                    .filter { it.mimeType.startsWith("audio/mp4") }
                                     .maxByOrNull { it.bitrate }
                             }
+                    if (offlineAudio) {
+                        val audio = audioFormat?.takeIf { it.mimeType.substringBefore(';').trim() == "audio/mp4" }
+                        val url = audio?.url?.takeIf { it.startsWith("https://") && !youTube.isManifestUrl(it) }
+                        if (audio != null && url != null) {
+                            val fullUrl = offlineRequestUrl(url)
+                            val requestUrl = data.first?.let { fullUrl + (if ('?' in fullUrl) "&" else "?") + "cpn=$it" } ?: fullUrl
+                            val bytes = audio.contentLength?.takeIf { it > 0 } ?: offlineSignedLength(fullUrl)
+                            Logger.i("Offline", "rendition_selected id=$videoId itag=${audio.itag} size_known=${bytes != null}")
+                            emit(Resolution(requestUrl, audio.itag, bytes))
+                        } else emit(null)
+                        return@onSuccess
+                    }
                     var format =
                         if (isVideo) {
                             videoFormat
@@ -240,35 +274,15 @@ internal class StreamRepositoryImpl(
                             videoUrl = if (muxed) response.streamingData?.hlsManifestUrl else videoFormat?.url,
                         ),
                     )
-                    if (data.first != null) {
-                        emit(
-                            if (muxed) {
-                                response.streamingData?.hlsManifestUrl
-                            } else {
-                                format?.url?.let { url ->
-                                    if (youTube.isManifestUrl(url)) {
-                                        url.plus("&cpn=${data.first}")
-                                    } else {
-                                        url.plus("&cpn=${data.first}&range=0-${format.contentLength ?: 10000000}")
-                                    }
-                                }
-                            },
-                        )
-                    } else {
-                        emit(
-                            if (muxed) {
-                                response.streamingData?.hlsManifestUrl
-                            } else {
-                                format?.url?.let { url ->
-                                    if (youTube.isManifestUrl(url)) {
-                                        url
-                                    } else {
-                                        url.plus("&range=0-${format.contentLength ?: 10000000}")
-                                    }
-                                }
-                            },
-                        )
+                    val resolvedUrl = when {
+                        muxed -> response.streamingData?.hlsManifestUrl
+                        else -> format?.url?.let { url ->
+                            val withCpn = data.first?.let { "$url&cpn=$it" } ?: url
+                            if (youTube.isManifestUrl(url)) withCpn
+                            else withCpn + "&range=0-${format.contentLength ?: 10000000}"
+                        }
                     }
+                    emit(resolvedUrl?.let { Resolution(it) })
                 }.onFailure {
                     // Nothing came back (DNS, a dead socket, a timeout): the network's fault, not the song's.
                     if (it is IOException) UnreachableStreams.mark(videoId) else UnreachableStreams.clear(videoId)
@@ -277,9 +291,10 @@ internal class StreamRepositoryImpl(
                         if (it.isBotCheck) PlaybackRefusals.block(it.reason ?: it.status)
                     } else {
                         if (it.isRateLimit) PlaybackRefusals.block(PlaybackRefusals.RATE_LIMITED)
-                        Logger.w("StreamRepositoryImpl", "getStream: $it")
+                        if (!offlineAudio) Logger.w("StreamRepositoryImpl", "getStream: $it")
                     }
-                    Logger.e("Stream", "Error for $videoId: $it")
+                    if (!offlineAudio) Logger.e("Stream", "Error for $videoId: $it")
+                    else Logger.w("Offline", "extraction_failed id=$videoId network=${it is IOException} refused=${it is PlayerRefusedException}")
                     emit(null)
                 }
         }.flowOn(Dispatchers.IO)

@@ -13,12 +13,12 @@ private struct NowPlayingProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (NowPlayingEntry) -> Void) {
-        completion(NowPlayingEntry(date: Date(), snapshot: context.isPreview ? nil : read(now: Date())))
+        completion(NowPlayingEntry(date: Date(), snapshot: context.isPreview ? nil : WidgetSnapshot.cached()))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<NowPlayingEntry>) -> Void) {
         let now = Date()
-        let snapshot = read(now: now)
+        let snapshot = WidgetSnapshot.cached(now: now)
         var entries = [NowPlayingEntry(date: now, snapshot: snapshot)]
         if let snapshot {
             entries.append(NowPlayingEntry(date: snapshot.expiresAt, snapshot: nil))
@@ -26,17 +26,7 @@ private struct NowPlayingProvider: TimelineProvider {
         completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(15 * 60))))
     }
 
-    private func read(now: Date) -> WidgetSnapshot? {
-        guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: WidgetSnapshot.group
-        ) else { return nil }
-        let file = container.appendingPathComponent(WidgetSnapshot.directory, isDirectory: true)
-            .appendingPathComponent(WidgetSnapshot.filename)
-        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: WidgetSnapshot.fileLimit + 1) else { return nil }
-        return WidgetSnapshot.decode(data, now: now)
-    }
+
 }
 
 private struct NowPlayingView: View {
@@ -48,12 +38,22 @@ private struct NowPlayingView: View {
             if family == .systemSmall {
                 VStack(alignment: .leading, spacing: 8) {
                     cover.frame(width: 50, height: 50).clipShape(RoundedRectangle(cornerRadius: 10))
-                    labels
+                    VStack(alignment: .leading, spacing: 5) {
+                        labels
+                        if #available(iOS 17.0, *), let playing = entry.snapshot?.playing {
+                            PlaybackIntentButtons(playing: playing, includePrevious: family == .systemMedium)
+                        }
+                    }
                 }
             } else {
                 HStack(spacing: 14) {
                     cover.frame(width: 86, height: 86).clipShape(RoundedRectangle(cornerRadius: 10))
-                    labels
+                    VStack(alignment: .leading, spacing: 5) {
+                        labels
+                        if #available(iOS 17.0, *), let playing = entry.snapshot?.playing {
+                            PlaybackIntentButtons(playing: playing, includePrevious: family == .systemMedium)
+                        }
+                    }
                 }
             }
         }
@@ -92,6 +92,15 @@ private struct NowPlayingView: View {
 }
 
 @main
+struct LimusicWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        LimusicNowPlayingWidget()
+        if #available(iOS 16.1, *) {
+            NowPlayingLiveActivity()
+        }
+    }
+}
+
 struct LimusicNowPlayingWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: WidgetSnapshot.kind, provider: NowPlayingProvider()) { entry in

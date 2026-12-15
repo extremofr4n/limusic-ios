@@ -30,7 +30,6 @@ import com.simohypers.limusic.domain.data.model.metadata.Line
 import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.domain.repository.LyricsRomanizerRepository
 import com.simohypers.limusic.extension.ParsedRichSyncLine
-import com.simohypers.limusic.extension.WordTiming
 import com.simohypers.limusic.extension.parseRichSyncWords
 import com.simohypers.limusic.ui.component.lyrics.BreakNote
 import com.simohypers.limusic.ui.component.lyrics.LyricLevels
@@ -43,7 +42,6 @@ import com.simohypers.limusic.ui.component.lyrics.rememberSweepPlayhead
 import com.simohypers.limusic.ui.component.rememberLyricLayoutDirection
 import com.simohypers.limusic.ui.screen.player.content.NowPlayingContentState
 import com.simohypers.limusic.ui.screen.player.content.stripRichSyncTimestamps
-import kotlin.math.roundToLong
 import org.koin.compose.koinInject
 
 /**
@@ -243,26 +241,14 @@ private fun rememberReading(): (String) -> String? {
     }
 }
 
-// The line's word timing, carried over to [roman] when it is shown instead.
+// Preserve provider timestamps. A reading with different segmentation stays available in
+// the full lyrics view while the compact view highlights the original timed words.
 private fun Line.parsed(roman: String?): ParsedRichSyncLine? =
     (parseRichSyncWords(words, startTimeMs, endTimeMs) ?: background?.let { parseRichSyncWords(it, startTimeMs, endTimeMs) })
-        ?.let { if (roman != null) it.spreadOver(roman) else it }
+        ?.let { if (roman == null) it else it.withAlignedReading(roman) }
 
-/**
- * [reading] timed by this line: the romanizer's output is timed to nothing, so the words' sung span
- * (first word's start to the line's end) is shared out by length and the reading still sweeps as the
- * line is sung. Desktop's CoverLyric does the same.
- */
-internal fun ParsedRichSyncLine.spreadOver(reading: String): ParsedRichSyncLine {
+internal fun ParsedRichSyncLine.withAlignedReading(reading: String): ParsedRichSyncLine {
     val parts = reading.split(Regex("\\s+")).filter { it.isNotEmpty() }
-    val from = words.firstOrNull()?.startTimeMs ?: return this
-    val to = endOf(words.lastIndex)
-    val per = (to - from).toDouble() / parts.sumOf { it.length }.coerceAtLeast(1)
-    var chars = 0
-    val timed =
-        parts.map { part ->
-            WordTiming(part, from + (chars * per).roundToLong()).also { chars += part.length }
-        }
-    return ParsedRichSyncLine(timed, lineStartTimeMs, to)
+    if (parts.size != words.size) return this
+    return copy(words = words.zip(parts) { timing, text -> timing.copy(text = text) })
 }
-

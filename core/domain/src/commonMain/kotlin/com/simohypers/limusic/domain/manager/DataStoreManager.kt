@@ -68,6 +68,18 @@ interface DataStoreManager {
 
     suspend fun setNormalizeVolume(normalize: Boolean)
 
+    val iosLoudnessTargetOffset: Flow<Int>
+    suspend fun setIosLoudnessTargetOffset(value: Int)
+
+    val iosLyricsTranslation: Flow<String>
+    suspend fun setIosLyricsTranslation(languageTag: String)
+
+    val iosLiveActivity: Flow<Boolean>
+    suspend fun setIosLiveActivity(enabled: Boolean)
+
+    val iosContinuousPlayback: Flow<Boolean>
+    suspend fun setIosContinuousPlayback(enabled: Boolean)
+
     val skipSilent: Flow<String>
 
     suspend fun setSkipSilent(skip: Boolean)

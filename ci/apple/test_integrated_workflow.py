@@ -91,7 +91,7 @@ elif tool == "xcodebuild":
         if suite == "AudioRenderingPreflightTests" and case in {"audio-hang", "audio-launch-error"}:
             (result / "Staging").mkdir(parents=True)
             sys.exit(124 if case == "audio-hang" else 70)
-        count = {"NativeIntegrationTests": 2, "CrossfadeTests": 3}.get(suite, 1)
+        count = {"NativeIntegrationTests": 2, "CrossfadeTests": 4, "WidgetPublisherTests": 3}.get(suite, 1)
         result.mkdir()
         (result / "Info.plist").touch()
         (result / "fixture.json").write_text(json.dumps(
@@ -242,6 +242,9 @@ class IntegratedWorkflowTests(unittest.TestCase):
             manifest = (output / 'ipa/UNVERIFIED.txt').read_text()
             self.assertIn('simulator_audio_preflight=not_run', manifest)
             self.assertIn('equalizer_rendering=not_run\ncrossfade_rendering=not_run', manifest)
+            self.assertIn('phase_2_device_acceptance=unverified', manifest)
+        if succeeds:
+            self.assertIn(':lastfm:iosSimulatorArm64Test', logs)
         if succeeds:
             subprocess.run(['shasum', '-a', '256', '-c', 'ipa-sha256.txt'],
                            cwd=output / 'ipa', check=True, capture_output=True)

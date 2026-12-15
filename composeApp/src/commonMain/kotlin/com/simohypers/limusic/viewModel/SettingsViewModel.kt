@@ -1070,6 +1070,29 @@ class SettingsViewModel(
         }
     }
 
+    val iosLoudnessTargetOffset = dataStoreManager.iosLoudnessTargetOffset
+    val iosLyricsTranslation = dataStoreManager.iosLyricsTranslation
+
+    fun setIosLyricsTranslation(language: String) {
+        viewModelScope.launch { dataStoreManager.setIosLyricsTranslation(language) }
+    }
+
+    val iosLiveActivity = dataStoreManager.iosLiveActivity
+
+    fun setIosLiveActivity(enabled: Boolean) {
+        viewModelScope.launch { dataStoreManager.setIosLiveActivity(enabled) }
+    }
+
+    val iosContinuousPlayback = dataStoreManager.iosContinuousPlayback
+
+    fun setIosLoudnessTargetOffset(value: Int) {
+        viewModelScope.launch { dataStoreManager.setIosLoudnessTargetOffset(value) }
+    }
+
+    fun setIosContinuousPlayback(enabled: Boolean) {
+        viewModelScope.launch { dataStoreManager.setIosContinuousPlayback(enabled) }
+    }
+
     fun setNormalizeVolume(normalizeVolume: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setNormalizeVolume(normalizeVolume)

@@ -6,7 +6,7 @@ import AVFoundation
 final class AudioCapabilityTests: XCTestCase {
     @MainActor func testRealStartupAndAllAudioCapabilitiesAreEnabled() {
         XCTAssertTrue(NativeAudioDiagnostics.bootSucceeded)
-        for feature in ["downloads", "storageStats", "crossfade", "equalizer"] {
+        for feature in ["downloads", "storageStats", "crossfade", "equalizer", "volumeNormalization"] {
             XCTAssertTrue(NativeAudioDiagnostics.capabilities.contains("\(feature)=true"))
         }
     }
@@ -147,6 +147,23 @@ final class CrossfadeTests: XCTestCase {
         XCTAssertEqual(probe.index, 3)
         XCTAssertEqual(probe.transitions, 4)
         XCTAssertNil(probe.standbyItem)
+        XCTAssertNil(probe.error)
+    }
+
+    @MainActor func testNaturalTransitionPromotesThePreparedItemWithoutOverlap() async throws {
+        continueAfterFailure = false
+        assertIsolatedAudioHost()
+        let url = try audioFixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let probe = NativePlayerProbeHandle(crossfade: false, nativeQueue: true)
+        defer { probe.close(); try? AVAudioSession.sharedInstance().setActive(false) }
+        probe.start(url)
+        try await waitForPlayback { probe.standbyUsesNativeQueue }
+        let expected = try XCTUnwrap(probe.standbyItem)
+        try await waitForPlayback { probe.index == 1 && probe.position >= 100 }
+        XCTAssertEqual(probe.transitions, 2)
+        XCTAssertTrue(probe.activeItem === expected)
+        XCTAssertFalse(probe.overlapping)
         XCTAssertNil(probe.error)
     }
 

@@ -30,6 +30,7 @@ workflows:
       - /tmp/limusic-integrated-artifacts/airplay/**
       - /tmp/limusic-integrated-artifacts/romaji/**
       - /tmp/limusic-integrated-artifacts/offline/**
+      - /tmp/limusic-integrated-artifacts/lastfm/**
       - /tmp/limusic-integrated-artifacts/swift-features/**
       - /tmp/limusic-integrated-artifacts/audio-preflight/**
       - core/common/build/test-results/iosSimulatorArm64Test/**
@@ -60,6 +61,7 @@ workflows:
       - /tmp/limusic-development-artifacts/airplay/**
       - /tmp/limusic-development-artifacts/romaji/**
       - /tmp/limusic-development-artifacts/offline/**
+      - /tmp/limusic-development-artifacts/lastfm/**
       - /tmp/limusic-development-artifacts/swift-features/**
       - /tmp/limusic-development-artifacts/audio-preflight/**
       - core/common/build/test-results/iosSimulatorArm64Test/**

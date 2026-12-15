@@ -58,6 +58,10 @@ import com.simohypers.limusic.logger.LogLevel
 import com.simohypers.limusic.logger.Logger
 import com.simohypers.limusic.utils.VersionManager
 import com.simohypers.limusic.viewModel.base.BaseViewModel
+import com.simohypers.limusic.expect.translateLyricsOnDevice
+import com.simohypers.limusic.ui.screen.player.content.stripRichSyncTimestamps
+import com.simohypers.limusic.extension.LyricsTranslationCache
+import com.simohypers.limusic.extension.alignTranslatedLyrics
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -85,6 +89,7 @@ import com.simohypers.limusic.ui.theme.Appearance
 import com.simohypers.limusic.ui.theme.parseThemeColorHex
 import kotlinx.coroutines.launch
 import com.simohypers.limusic.domain.mediaservice.handler.DownloadHandler
+import com.simohypers.limusic.ui.component.messageResource
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.getString
 import org.koin.core.component.inject
@@ -729,6 +734,34 @@ class SharedViewModel(
         }
     }
 
+    private val translationCache = LyricsTranslationCache()
+
+    init {
+        viewModelScope.launch {
+            combine(
+                dataStoreManager.iosLyricsTranslation.distinctUntilChanged(),
+                _nowPlayingScreenData.map { it.lyricsData?.lyrics }.distinctUntilChanged(),
+            ) { language, lyrics -> language to lyrics }.collectLatest { (language, original) ->
+                _nowPlayingScreenData.update { screen ->
+                    val current = screen.lyricsData
+                    if (current == null || current.lyrics != original || current.translatedLyrics == null) screen
+                    else screen.copy(lyricsData = current.copy(translatedLyrics = null))
+                }
+                val rows = original?.lines.orEmpty()
+                val plain = rows.map { it.words.stripRichSyncTimestamps() }
+                val translations =
+                    if (language.isBlank() || plain.isEmpty() || plain.size > 400 || plain.sumOf { it.length } > 24_000) null
+                    else translationCache.resolve(language, plain, ::translateLyricsOnDevice)
+                val aligned = if (original != null && translations != null) alignTranslatedLyrics(original, translations) else null
+                _nowPlayingScreenData.update { screen ->
+                    val current = screen.lyricsData
+                    if (current == null || current.lyrics != original) screen
+                    else screen.copy(lyricsData = current.copy(translatedLyrics = aligned?.let { it to current.lyricsProvider }))
+                }
+            }
+        }
+    }
+
     private fun showLyrics(
         videoId: String,
         entity: LyricsEntity?,
@@ -934,6 +967,17 @@ class SharedViewModel(
     }
 
     private val downloadHandler: DownloadHandler by inject()
+    init {
+        viewModelScope.launch {
+            downloadHandler.queue.map { it.failed to it.latestFailure }.distinctUntilChanged().collectLatest { (_, failure) ->
+                if (failure != null) {
+                    delay(500) // Collapse a burst of failed playlist tracks into one message.
+                    makeToast(getString(failure.messageResource))
+                }
+            }
+        }
+    }
+
     private val libraryDownloader = LibraryDownloader()
     private var libraryDownloadJob: Job? = null
     private val _checkingLibrary = MutableStateFlow(false)
@@ -1502,9 +1546,7 @@ data class NowPlayingScreenData(
 
     data class LyricsData(
         val lyrics: Lyrics,
-        // ponytail: nothing fills this since AI and SimpMusic translations went; it leaves with the
-        // old player styles that still read it.
-        val translatedLyrics: Pair<Lyrics, LyricsSource>? = null,
+        val translatedLyrics: Pair<Lyrics, LyricsSource?>? = null,
         val lyricsProvider: LyricsSource?,
         /** This song's timing nudge from the source picker, on top of the global offset. */
         val offsetMs: Int = 0,

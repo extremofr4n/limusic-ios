@@ -24,4 +24,12 @@ class LinearAudioFadeTest {
         assertEquals(5000L, boundedAudioFadeMs(5000, 60000, 60000))
         assertEquals(10000L, boundedAudioFadeMs(Int.MAX_VALUE, 60000, 60000))
     }
+    @Test
+    fun normalizationAttenuatesKnownLoudnessWithoutBoosting() {
+        assertEquals(1f, playbackLoudnessGain(null, -6))
+        assertEquals(1f, playbackLoudnessGain(Float.NaN, -6))
+        assertEquals(1f, playbackLoudnessGain(-12f, -6))
+        assertEquals(0.5f, playbackLoudnessGain(6f, 0), 0.01f)
+        assertEquals(0.25f, playbackLoudnessGain(6f, -6), 0.01f)
+    }
 }

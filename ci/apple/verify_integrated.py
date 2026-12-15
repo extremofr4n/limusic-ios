@@ -54,7 +54,7 @@ def verify(source, output):
 
 def source_policy(source):
     capabilities=(source/'composeApp/src/iosMain/kotlin/com/simohypers/limusic/expect/PlatformCapabilities.ios.kt').read_text()
-    for flag in ('downloads','storageStats','crossfade','equalizer'):
+    for flag in ('downloads', 'storageStats', 'crossfade', 'equalizer', 'volumeNormalization'):
         if not re.search(r'actual val '+flag+r': Boolean = true',capabilities):
             raise ValueError('Integrated capability must be enabled: '+flag)
     project=(source/'iosApp/project.yml').read_text()
@@ -62,6 +62,8 @@ def source_policy(source):
         raise ValueError('iOS16, native tests and widget extension are required')
     ios = source / 'iosApp'
     app_info = plistlib.loads((ios / 'Limusic/Info.plist').read_bytes())
+    if app_info.get('NSSupportsLiveActivities') is not True:
+        raise ValueError('The app must declare support for Live Activities')
     verify_app_modes(app_info)
     for product in ('Limusic', 'LimusicWidget'):
         entitlements = plistlib.loads((ios / f'{product}.entitlements').read_bytes())

@@ -218,6 +218,34 @@ internal class DataStoreManagerImpl(
         }
     }
 
+    override val iosLoudnessTargetOffset: Flow<Int> =
+        settingsDataStore.data.map { (it[IOS_LOUDNESS_OFFSET] ?: 0).coerceIn(-12, 0) }
+
+    override suspend fun setIosLoudnessTargetOffset(value: Int) {
+        withContext(Dispatchers.IO) { settingsDataStore.edit { it[IOS_LOUDNESS_OFFSET] = value.coerceIn(-12, 0) } }
+    }
+
+    override val iosLyricsTranslation: Flow<String> =
+        settingsDataStore.data.map { it[IOS_LYRICS_TRANSLATION].orEmpty() }
+
+    override suspend fun setIosLyricsTranslation(languageTag: String) {
+        withContext(Dispatchers.IO) { settingsDataStore.edit { it[IOS_LYRICS_TRANSLATION] = languageTag } }
+    }
+
+    override val iosLiveActivity: Flow<Boolean> =
+        settingsDataStore.data.map { it[IOS_LIVE_ACTIVITY] == TRUE }
+
+    override suspend fun setIosLiveActivity(enabled: Boolean) {
+        withContext(Dispatchers.IO) { settingsDataStore.edit { it[IOS_LIVE_ACTIVITY] = if (enabled) TRUE else FALSE } }
+    }
+
+    override val iosContinuousPlayback: Flow<Boolean> =
+        settingsDataStore.data.map { it[IOS_CONTINUOUS_PLAYBACK] != FALSE }
+
+    override suspend fun setIosContinuousPlayback(enabled: Boolean) {
+        withContext(Dispatchers.IO) { settingsDataStore.edit { it[IOS_CONTINUOUS_PLAYBACK] = if (enabled) TRUE else FALSE } }
+    }
+
     override val skipSilent: Flow<String> =
         settingsDataStore.data.map { preferences ->
             preferences[SKIP_SILENT] ?: FALSE
@@ -1221,6 +1249,9 @@ internal class DataStoreManagerImpl(
     ) {
         withContext(Dispatchers.IO) {
             settingsDataStore.edit { settings ->
+                if (sessionKey.isEmpty() || settings[LASTFM_USERNAME] != username) {
+                    settings.remove(stringPreferencesKey("lastfm_pending_plays"))
+                }
                 settings[LASTFM_SESSION_KEY] = sessionKey
                 settings[LASTFM_USERNAME] = if (sessionKey.isEmpty()) "" else username
             }
@@ -1295,6 +1326,10 @@ internal class DataStoreManagerImpl(
         val DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
         val VIDEO_DOWNLOAD_QUALITY = stringPreferencesKey("video_download_quality")
         val NORMALIZE_VOLUME = stringPreferencesKey("normalize_volume")
+        val IOS_LOUDNESS_OFFSET = intPreferencesKey("ios_loudness_target_offset")
+        val IOS_LYRICS_TRANSLATION = stringPreferencesKey("ios_lyrics_translation_language")
+        val IOS_LIVE_ACTIVITY = stringPreferencesKey("ios_now_playing_live_activity")
+        val IOS_CONTINUOUS_PLAYBACK = stringPreferencesKey("ios_continuous_playback")
         val SKIP_SILENT = stringPreferencesKey("skip_silent")
         val SAVE_STATE_OF_PLAYBACK = stringPreferencesKey("save_state_of_playback")
         val SAVE_RECENT_SONG = stringPreferencesKey("save_recent_song")
