@@ -60,6 +60,7 @@ fun integratedAudioCapabilities(): String = listOf(
     "storageStats" to com.simohypers.limusic.expect.PlatformCapabilities.storageStats,
     "crossfade" to com.simohypers.limusic.expect.PlatformCapabilities.crossfade,
     "equalizer" to com.simohypers.limusic.expect.PlatformCapabilities.equalizer,
+    "volumeNormalization" to com.simohypers.limusic.expect.PlatformCapabilities.volumeNormalization,
 ).joinToString(";") { "${it.first}=${it.second}" }
 
 interface NativePlayerProbe {

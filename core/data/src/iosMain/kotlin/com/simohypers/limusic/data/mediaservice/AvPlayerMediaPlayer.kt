@@ -1305,14 +1305,20 @@ internal class AvPlayerMediaPlayer(
         val cached = streamRepository.getNewFormat(cacheKey).firstOrNull()
 
         val cachedUrl = if (isVideo) cached?.videoUrl else cached?.audioUrl
-        if (cached != null && cachedUrl != null && cached.expiredTime > now()) {
-            logPlaybackStage("stream_cache_hit", "itag=${cached.itag}")
-            Logger.d("AvPlayer", "cached stream for $videoId (itag ${cached.itag})")
-            return ResolvedStream(withoutRange(cachedUrl), cached.durationMs(), expiresAt = cached.expiredTime, fromFormatCache = true, loudnessDb = cached.loudnessDb)
+        if (cached != null && cachedUrl != null) {
+            val cachedStream = ResolvedStream(
+                withoutRange(cachedUrl), cached.durationMs(), expiresAt = cached.expiredTime,
+                fromFormatCache = true, loudnessDb = cached.loudnessDb,
+            )
+            if (freshEnough(cachedStream)) {
+                logPlaybackStage("stream_cache_hit", "itag=${cached.itag}")
+                Logger.d("AvPlayer", "cached stream for $videoId (itag ${cached.itag})")
+                return cachedStream
+            }
         }
 
         val extractionStart = TimeSource.Monotonic.markNow()
-        logPlaybackStage("extraction_started", "expired_cache=${cachedUrl != null}")
+        logPlaybackStage("extraction_started", "stale_cache=${cachedUrl != null}")
         val fresh =
             streamRepository
                 .getStream(dataStoreManager, videoId, isDownloading = false, isVideo = isVideo)

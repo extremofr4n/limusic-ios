@@ -5,36 +5,37 @@ import WidgetKit
 final class WidgetSnapshotPublisher: NSObject, NowPlayingWidgetObserver {
     static let shared = WidgetSnapshotPublisher()
 
+    private struct Input {
+        let title: String?
+        let artist: String?
+        let artwork: UIImage?
+        let playing: Bool
+        let elapsed: Double
+        let duration: Double
+        let rate: Double
+        let liveActivityEnabled: Bool
+        let capturedAt = Date()
+    }
+
     private let worker = DispatchQueue(label: "Limusic widget snapshot", qos: .utility)
     private var lastTitle: String?
     private var lastArtist: String?
     private var lastImage: UIImage?
     private var lastPlaying = false
     private var lastWrite = Date.distantPast
+    private var artworkDate: Date?
     private var reloadGate = WidgetReloadGate()
     private let inputLock = NSLock()
-    private var pendingInput = WidgetLatestValue<(String?, String?, UIImage?, Bool)>()
+    private var pendingInput = WidgetLatestValue<Input>()
     private var saveScheduled = false
 
     func update(title: String?, artist: String?, artwork: UIImage?, playing: Bool,
                 elapsedSeconds: Double, durationSeconds: Double, playbackRate: Double,
                 liveActivityEnabled: Bool) {
-        if #available(iOS 16.1, *) {
-            let display = WidgetSnapshot(title: title, artist: artist, artwork: nil, playing: playing)
-            let duration = Int(durationSeconds.isFinite ? min(max(durationSeconds, 0), 86_400) : 0)
-            let position = Int(elapsedSeconds.isFinite ? min(max(elapsedSeconds, 0), Double(duration)) : 0)
-            let state = display.map {
-                PlaybackActivityAttributes.ContentState(title: $0.title, artist: $0.artist,
-                    playing: playing, position: position, duration: duration,
-                    rate: playbackRate.isFinite ? playbackRate : 0, capturedAt: Date())
-            }
-            Task { @MainActor in
-                PlaybackActivityPublisher.shared.submit(liveActivityEnabled ? state : nil)
-            }
-        }
         // Keep only the newest pending input, rather than queueing every decoded cover.
         inputLock.lock()
-        pendingInput.replace(with: (title, artist, artwork, playing))
+        pendingInput.replace(with: Input(title: title, artist: artist, artwork: artwork, playing: playing,
+            elapsed: elapsedSeconds, duration: durationSeconds, rate: playbackRate, liveActivityEnabled: liveActivityEnabled))
         let schedule = !saveScheduled
         saveScheduled = true
         inputLock.unlock()
@@ -44,8 +45,25 @@ final class WidgetSnapshotPublisher: NSObject, NowPlayingWidgetObserver {
             let input = self.pendingInput.take()
             self.saveScheduled = false
             self.inputLock.unlock()
-            if let input { self.save(title: input.0, artist: input.1, artwork: input.2, playing: input.3) }
+            if let input {
+                self.save(title: input.title, artist: input.artist, artwork: input.artwork, playing: input.playing)
+                if #available(iOS 16.1, *) { self.publishActivity(input) }
+            }
         }
+    }
+
+    @available(iOS 16.1, *)
+    private func publishActivity(_ input: Input) {
+        let display = WidgetSnapshot(title: input.title, artist: input.artist, artwork: nil, playing: input.playing)
+        let duration = Int(input.duration.isFinite ? min(max(input.duration, 0), 86_400) : 0)
+        let position = Int(input.elapsed.isFinite ? min(max(input.elapsed, 0), Double(duration)) : 0)
+        let state = display.map {
+            PlaybackActivityAttributes.ContentState(title: $0.title, artist: $0.artist,
+                playing: input.playing, position: position, duration: duration,
+                rate: input.rate.isFinite ? input.rate : 0, capturedAt: input.capturedAt, artworkDate: artworkDate)
+        }
+        let activity = input.liveActivityEnabled ? state : nil
+        Task { @MainActor in PlaybackActivityPublisher.shared.submit(activity) }
     }
 
     private func save(title: String?, artist: String?, artwork: UIImage?, playing: Bool) {
@@ -70,8 +88,10 @@ final class WidgetSnapshotPublisher: NSObject, NowPlayingWidgetObserver {
                 let encoded = try JSONEncoder().encode(snapshot)
                 guard encoded.count <= WidgetSnapshot.fileLimit else { return }
                 try encoded.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            } else if files.fileExists(atPath: file.path) {
-                try files.removeItem(at: file)
+                artworkDate = snapshot.artwork == nil ? nil : snapshot.date
+            } else {
+                if files.fileExists(atPath: file.path) { try files.removeItem(at: file) }
+                artworkDate = nil
             }
         } catch {
             // App Group provisioning and protected storage can be unavailable.

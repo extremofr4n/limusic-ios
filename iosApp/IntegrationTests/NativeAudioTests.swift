@@ -6,7 +6,7 @@ import AVFoundation
 final class AudioCapabilityTests: XCTestCase {
     @MainActor func testRealStartupAndAllAudioCapabilitiesAreEnabled() {
         XCTAssertTrue(NativeAudioDiagnostics.bootSucceeded)
-        for feature in ["downloads", "storageStats", "crossfade", "equalizer"] {
+        for feature in ["downloads", "storageStats", "crossfade", "equalizer", "volumeNormalization"] {
             XCTAssertTrue(NativeAudioDiagnostics.capabilities.contains("\(feature)=true"))
         }
     }

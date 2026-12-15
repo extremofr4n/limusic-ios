@@ -38,7 +38,7 @@ struct NowPlayingLiveActivity: Widget {
 
     private func cover(_ state: PlaybackActivityAttributes.ContentState) -> some View {
         let snapshot = WidgetSnapshot.cached()
-        let picture = snapshot?.title == state.title && snapshot?.artist == state.artist
+        let picture = snapshot?.title == state.title && snapshot?.artist == state.artist && snapshot?.date == state.artworkDate
             ? snapshot?.artwork.flatMap { UIImage(data: $0) } : nil
         return Group {
             if let picture { Image(uiImage: picture).resizable().scaledToFill() }
@@ -58,9 +58,10 @@ struct NowPlayingLiveActivity: Widget {
 
     @ViewBuilder private func transport(_ state: PlaybackActivityAttributes.ContentState) -> some View {
         if state.duration > 0 {
-            if state.playing && state.rate == 1 {
-                let start = state.capturedAt.addingTimeInterval(-Double(state.position))
-                ProgressView(timerInterval: start...start.addingTimeInterval(Double(state.duration)), countsDown: false)
+            if state.playing && state.rate > 0 {
+                let speed = max(state.rate, 0.1)
+                let start = state.capturedAt.addingTimeInterval(-Double(state.position) / speed)
+                ProgressView(timerInterval: start...start.addingTimeInterval(Double(state.duration) / speed), countsDown: false)
             } else {
                 ProgressView(value: Double(state.position), total: Double(state.duration))
             }

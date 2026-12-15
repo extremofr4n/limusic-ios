@@ -48,6 +48,9 @@ final class WidgetPublisherTests: XCTestCase {
             XCTAssertFalse(PlaybackActivityPublisher.needsUpdate(state(3, true, offset: 1), after: started))
             XCTAssertTrue(PlaybackActivityPublisher.needsUpdate(state(25, true, offset: 1), after: started))
             XCTAssertTrue(PlaybackActivityPublisher.needsUpdate(state(3, false, offset: 1), after: started))
+            var withArtwork = state(3, true, offset: 1)
+            withArtwork.artworkDate = time.addingTimeInterval(1)
+            XCTAssertTrue(PlaybackActivityPublisher.needsUpdate(withArtwork, after: started))
         }
     }
 }

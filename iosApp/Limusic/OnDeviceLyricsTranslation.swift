@@ -36,6 +36,14 @@ final class OnDeviceLyricsTranslator: NSObject, ObservableObject, LyricsTranslat
         }
     }
 
+    func cancel(completion: LyricsTranslationCompletion) {
+        DispatchQueue.main.async {
+            guard let current = self.work,
+                  (current.completion as AnyObject) === (completion as AnyObject) else { return }
+            self.work = nil
+        }
+    }
+
     @MainActor func translate(_ request: Work, using session: TranslationSession) async {
         guard work?.id == request.id else { return }
         var result: [String]?

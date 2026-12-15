@@ -123,8 +123,8 @@ internal object NowPlayingBridge {
         val h = handler ?: return false
         if (h.nowPlayingState.value.mediaItem.mediaId.isEmpty()) return false
         when (command) {
-            "play" -> h.player.playWhenReady = true
-            "pause" -> h.player.playWhenReady = false
+            "play" -> if (!h.player.playWhenReady) h.player.playWhenReady = true
+            "pause" -> if (h.player.playWhenReady) h.player.playWhenReady = false
             "next", "previous" -> scope.launch {
                 h.onPlayerEvent(if (command == "next") PlayerEvent.Next else PlayerEvent.Previous)
             }

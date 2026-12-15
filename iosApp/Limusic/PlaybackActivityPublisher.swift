@@ -70,7 +70,8 @@ import UIKit
     ) -> Bool {
         guard let lastSent else { return true }
         if value.title != lastSent.title || value.artist != lastSent.artist ||
-            value.playing != lastSent.playing || value.duration != lastSent.duration || value.rate != lastSent.rate {
+            value.playing != lastSent.playing || value.duration != lastSent.duration ||
+            value.rate != lastSent.rate || value.artworkDate != lastSent.artworkDate {
             return true
         }
         let predicted = Double(lastSent.position) +

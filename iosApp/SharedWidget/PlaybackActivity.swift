@@ -11,5 +11,6 @@ struct PlaybackActivityAttributes: ActivityAttributes {
         let duration: Int
         let rate: Double
         let capturedAt: Date
+        var artworkDate: Date? = nil
     }
 }

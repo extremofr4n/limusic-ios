@@ -10,6 +10,7 @@ interface LyricsTranslationCompletion {
 
 interface LyricsTranslationHost {
     fun translate(language: String, lines: List<String>, completion: LyricsTranslationCompletion)
+    fun cancel(completion: LyricsTranslationCompletion)
 }
 
 private var translator: LyricsTranslationHost? = null
@@ -22,11 +23,13 @@ internal actual suspend fun translateLyricsOnDevice(language: String, lines: Lis
     val host = translator ?: return null
     return withTimeoutOrNull(45_000) {
         suspendCancellableCoroutine { continuation ->
-            host.translate(language, lines, object : LyricsTranslationCompletion {
+            val receiver = object : LyricsTranslationCompletion {
                 override fun completed(lines: List<String>?) {
                     if (continuation.isActive) continuation.resume(lines)
                 }
-            })
+            }
+            host.translate(language, lines, receiver)
+            continuation.invokeOnCancellation { host.cancel(receiver) }
         }
     }
 }
