@@ -130,6 +130,7 @@ import com.simohypers.limusic.ui.navigation.destination.home.WhatsNewDestination
 import com.simohypers.limusic.ui.navigation.destination.home.DiscordSettingsDestination
 import com.simohypers.limusic.ui.navigation.destination.home.LyricsSourcesDestination
 import com.simohypers.limusic.ui.navigation.destination.home.LastfmSettingsDestination
+import limusic.composeapp.generated.resources.lastfm_not_configured
 import limusic.composeapp.generated.resources.lastfm_not_connected
 import limusic.composeapp.generated.resources.lastfm_paused
 import com.simohypers.limusic.ui.navigation.destination.home.SettingsSectionDestination
@@ -1522,42 +1523,40 @@ fun SettingScreen(
                                 onClick = { navController.navigate(DiscordSettingsDestination) },
                             )
                         }
-                        // Hidden when the build has no Last.fm key in local.properties.
-                        if (viewModel.lastfmAvailable) {
-                            val lastfmConnecting by sharedViewModel.lastfmConnecting.collectAsStateWithLifecycle()
-                            val lastfmConfig by viewModel.lastfmConfig.collectAsStateWithLifecycle()
-                            val lastfmProfile by viewModel.lastfmProfile.collectAsStateWithLifecycle()
-                            SettingGroup(title = null) {
-                                SettingItem(
-                                    title = "Last.fm",
-                                    subtitle =
-                                        when {
-                                            lastfmLoggedIn && !lastfmConfig.enabled -> stringResource(Res.string.lastfm_paused)
-                                            lastfmLoggedIn -> stringResource(Res.string.lastfm_scrobbling_as, lastfmUsername)
-                                            lastfmConnecting -> stringResource(Res.string.lastfm_approve_in_browser)
-                                            else -> stringResource(Res.string.lastfm_not_connected)
-                                        },
-                                    smallSubtitle = true,
-                                    leading = {
-                                        if (lastfmLoggedIn && lastfmProfile?.image != null) {
-                                            AsyncImage(
-                                                model = lastfmProfile?.image,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(40.dp).clip(CircleShape),
-                                            )
-                                        } else {
-                                            Box(
-                                                Modifier.size(40.dp).clip(CircleShape).background(LastfmRed),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(LimusicIcons.Lastfm, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-                                            }
-                                        }
+                        val lastfmConnecting by sharedViewModel.lastfmConnecting.collectAsStateWithLifecycle()
+                        val lastfmConfig by viewModel.lastfmConfig.collectAsStateWithLifecycle()
+                        val lastfmProfile by viewModel.lastfmProfile.collectAsStateWithLifecycle()
+                        SettingGroup(title = null) {
+                            SettingItem(
+                                title = "Last.fm",
+                                subtitle =
+                                    when {
+                                        !viewModel.lastfmAvailable -> stringResource(Res.string.lastfm_not_configured)
+                                        lastfmLoggedIn && !lastfmConfig.enabled -> stringResource(Res.string.lastfm_paused)
+                                        lastfmLoggedIn -> stringResource(Res.string.lastfm_scrobbling_as, lastfmUsername)
+                                        lastfmConnecting -> stringResource(Res.string.lastfm_approve_in_browser)
+                                        else -> stringResource(Res.string.lastfm_not_connected)
                                     },
-                                    navigates = true,
-                                    onClick = { navController.navigate(LastfmSettingsDestination) },
-                                )
-                            }
+                                smallSubtitle = true,
+                                leading = {
+                                    if (lastfmLoggedIn && lastfmProfile?.image != null) {
+                                        AsyncImage(
+                                            model = lastfmProfile?.image,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(40.dp).clip(CircleShape),
+                                        )
+                                    } else {
+                                        Box(
+                                            Modifier.size(40.dp).clip(CircleShape).background(LastfmRed),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(LimusicIcons.Lastfm, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                        }
+                                    }
+                                },
+                                navigates = true,
+                                onClick = { navController.navigate(LastfmSettingsDestination) },
+                            )
                         }
                     }
                     SettingsSection.DEVICES -> Unit

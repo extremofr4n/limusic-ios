@@ -108,6 +108,8 @@ import limusic.composeapp.generated.resources.discord_preview_live
 import limusic.composeapp.generated.resources.discord_preview_sample
 import limusic.composeapp.generated.resources.lastfm_approve_in_browser
 import limusic.composeapp.generated.resources.lastfm_connect
+import limusic.composeapp.generated.resources.lastfm_not_configured
+import limusic.composeapp.generated.resources.lastfm_setup_required
 import limusic.composeapp.generated.resources.lastfm_connect_hint
 import limusic.composeapp.generated.resources.lastfm_disconnect
 import limusic.composeapp.generated.resources.lastfm_from_youtube
@@ -195,7 +197,14 @@ fun LastfmSettingsScreen(
     ) {
         SettingTopBar(title = "Last.fm", onBack = { navController.navigateUp() }, windowInsets = WindowInsets(0))
         Column(Modifier.padding(horizontal = 16.dp)) {
-            if (signedIn) {
+            if (!viewModel.lastfmAvailable) {
+                SettingGroup(title = null) {
+                    SettingItem(
+                        title = stringResource(Res.string.lastfm_not_configured),
+                        subtitle = stringResource(Res.string.lastfm_setup_required),
+                    )
+                }
+            } else if (signedIn) {
                 Account(
                     user = user,
                     profile = profile,

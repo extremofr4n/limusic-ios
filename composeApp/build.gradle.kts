@@ -191,11 +191,16 @@ buildkonfig {
         // No crash reporting in this app; kept so configCrashlytics keeps its signature.
         buildConfigField(STRING, "sentryDsn", "")
 
-        // Desktop Limusic's Last.fm API account, from the git-ignored local.properties. A build
-        // without it hides Last.fm rather than offering a sign-in that can't work.
+        // A CI build can provide a matched credential pair through its environment.
         val secrets = Properties().apply { rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) } }
-        buildConfigField(STRING, "lastfmApiKey", secrets.getProperty("LASTFM_API_KEY") ?: "")
-        buildConfigField(STRING, "lastfmSecret", secrets.getProperty("LASTFM_SECRET") ?: "")
+        val envLastfmKey = providers.environmentVariable("LASTFM_API_KEY").orNull.orEmpty().trim()
+        val envLastfmSecret = providers.environmentVariable("LASTFM_SECRET").orNull.orEmpty().trim()
+        val anyLastfmEnvironment = envLastfmKey.isNotEmpty() || envLastfmSecret.isNotEmpty()
+        val lastfmKey = if (anyLastfmEnvironment) envLastfmKey else secrets.getProperty("LASTFM_API_KEY").orEmpty().trim()
+        val lastfmSecret = if (anyLastfmEnvironment) envLastfmSecret else secrets.getProperty("LASTFM_SECRET").orEmpty().trim()
+        val lastfmConfigured = lastfmKey.isNotEmpty() && lastfmSecret.isNotEmpty()
+        buildConfigField(STRING, "lastfmApiKey", lastfmKey.takeIf { lastfmConfigured }.orEmpty())
+        buildConfigField(STRING, "lastfmSecret", lastfmSecret.takeIf { lastfmConfigured }.orEmpty())
         // A local test server for the updater (http://127.0.0.1:PORT over adb reverse). Debug builds only.
         buildConfigField(STRING, "updateBase", secrets.getProperty("limusic.updateBase") ?: "")
         // A local Limusic Lyrics server (http://localhost:PORT over adb reverse). Debug builds only.
