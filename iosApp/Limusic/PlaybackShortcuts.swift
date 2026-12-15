@@ -15,7 +15,7 @@ struct PlaybackShortcutIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         try prepareNativeLibrary()
         if action == .play {
-            guard try await NowPlayingBridgeKt.resumePlaybackFromShortcut() else {
+            guard (try await NowPlayingBridgeKt.resumePlaybackFromShortcut()).boolValue else {
                 throw PlaybackShortcutError.noSession
             }
         } else if PlaybackIntentRouter.perform?(action.rawValue) != true {
@@ -39,7 +39,7 @@ struct CurrentTrackShortcutIntent: AppIntent {
     }
 }
 
-private enum PlaybackShortcutError: LocalizedError {
+enum PlaybackShortcutError: LocalizedError {
     case noSession
 
     var errorDescription: String? {
@@ -139,7 +139,7 @@ struct PlayLibraryChoiceIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         try prepareNativeLibrary()
-        guard try await ExternalLibraryKt.playExternalLibraryItem(identifier: item.id) else {
+        guard (try await ExternalLibraryKt.playExternalLibraryItem(identifier: item.id)).boolValue else {
             throw PlaybackShortcutError.noSession
         }
         return .result()
@@ -153,7 +153,7 @@ struct ShuffleFavoritesShortcutIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         try prepareNativeLibrary()
-        guard try await ExternalLibraryKt.playExternalLibraryItem(identifier: "favorites:") else {
+        guard (try await ExternalLibraryKt.playExternalLibraryItem(identifier: "favorites:")).boolValue else {
             throw PlaybackShortcutError.noSession
         }
         return .result()
@@ -180,7 +180,7 @@ struct PlayNamedSavedQueueIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         try prepareNativeLibrary()
-        guard try await ExternalLibraryKt.playExternalSavedQueue(name: name) else {
+        guard (try await ExternalLibraryKt.playExternalSavedQueue(name: name)).boolValue else {
             throw PlaybackShortcutError.noSession
         }
         return .result()

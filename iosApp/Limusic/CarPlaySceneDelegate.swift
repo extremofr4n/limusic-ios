@@ -102,7 +102,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         request = Task {
             defer { completion() }
             do {
-                let started = try await ExternalLibraryKt.playExternalLibraryItem(identifier: item.identifier)
+                let started = (try await ExternalLibraryKt.playExternalLibraryItem(identifier: item.identifier)).boolValue
                 guard !Task.isCancelled, let templates else { return }
                 if started {
                     templates.pushTemplate(CPNowPlayingTemplate.shared, animated: true, completion: nil)

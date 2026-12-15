@@ -1,3 +1,4 @@
+import AppIntents
 import XCTest
 import UIKit
 @testable import Limusic
@@ -33,5 +34,18 @@ final class NativeIntegrationTests: XCTestCase {
         XCTAssertNotNil(controller.viewIfLoaded?.window)
         XCTAssertGreaterThan(controller.view.bounds.width, 0)
         XCTAssertGreaterThan(controller.view.bounds.height, 0)
+    }
+
+    @MainActor func testBlankSavedQueueShortcutRejectsPlayback() async throws {
+        // Check startup separately so a bootstrap error cannot satisfy the shortcut assertion.
+        try prepareNativeLibrary()
+        var intent = PlayNamedSavedQueueIntent()
+        intent.name = ""
+        do {
+            _ = try await intent.perform()
+            XCTFail("The blank queue name should return false from the Kotlin playback bridge")
+        } catch PlaybackShortcutError.noSession {
+            return
+        }
     }
 }
