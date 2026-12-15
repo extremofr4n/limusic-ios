@@ -24,9 +24,19 @@ jobs:
       - name: Record macOS runner and Apple SDK inventory
         shell: bash
         run: |
-          uname -m
-          sw_vers
-          xcodebuild -version
-          xcodebuild -showsdks
-          printf 'Physical memory (bytes): '
-          sysctl -n hw.memsize
+          # Preserve the small inventory in GitHub's check annotations as well as the console.
+          report() {
+            local title="$1" output
+            shift
+            output="$("$@")"
+            printf '%s\n' "$output"
+            output="${output//%/%25}"
+            output="${output//$'\r'/%0D}"
+            output="${output//$'\n'/%0A}"
+            printf '::notice title=%s::%s\n' "$title" "$output"
+          }
+          report Architecture uname -m
+          report macOS sw_vers
+          report Xcode xcodebuild -version
+          report 'Available SDKs' xcodebuild -showsdks
+          report 'Physical memory (bytes)' sysctl -n hw.memsize
