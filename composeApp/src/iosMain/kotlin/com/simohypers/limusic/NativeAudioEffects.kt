@@ -3,6 +3,7 @@ package com.simohypers.limusic
 
 import com.simohypers.limusic.data.mediaservice.IosEqualizerBridge
 import com.simohypers.limusic.data.mediaservice.IosEqualizerRenderer
+import com.simohypers.limusic.data.mediaservice.IosAudioAcceptanceProbe
 import platform.AVFoundation.AVPlayerItem
 
 /** ObjC-friendly host adapter; the queue/player/session remain in the existing Kotlin backend. */
@@ -47,8 +48,7 @@ interface NativePlayerProbe {
 
 /** Called only by the hosted XCTest fixture; no second player is constructed by app flows. */
 fun createNativePlayerProbe(): NativePlayerProbe {
-    val koin = org.koin.mp.KoinPlatform.getKoin()
-    val probe = com.simohypers.limusic.data.mediaservice.IosAudioAcceptanceProbe(koin.get(), koin.get())
+    val probe = IosAudioAcceptanceProbe()
     return object : NativePlayerProbe {
         override val position get() = probe.position
         override val nextPosition get() = probe.nextPosition

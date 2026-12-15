@@ -24,9 +24,73 @@ from the integrated candidate.
   46 CI fixtures, five portable DSP tests, the C address/undefined-behavior sanitizer
   fixture, and ten PR-gate fixtures. The Compose, data and scraper host suites were
   blocked before execution by HTTP 403 responses for the pinned PipePipe and BravePipe
-  artifacts from JitPack/JogAmp. The integrated Apple build, Xcode tests and IPA are
-  pending owner approval to run. The verified baseline result is recorded in
+  artifacts from JitPack/JogAmp. The later integrated Apple run is recorded below.
+  The verified rollback baseline is recorded in
   [NATIVE-CI.md](NATIVE-CI.md).
+
+## Codemagic audio investigation
+
+The independent review of `limusic-ios_5_artifacts.zip` at
+`c694b4191227a7062d3292ad4f96d2f8ad792a60` reported 144 passed, 3 failed,
+and zero skipped. The three media-rendering cases saw zero PCM, no working
+overlap/handoff, and CoreAudio `HALC_ProxyIOContext` startup failures
+268451843 (`0x10004003`, Mach receive timeout) and 268435460
+(`0x10000004`, Mach send timeout). The standalone EQ
+frequency-response test passed. The hosted app starts Compose, its dependency
+graph and media/background services before its old audio tests. The production
+player calls `AVAudioSession.setCategory(.playback)` and `setActive(true)`, and
+discards the returned errors. The old single-player EQ test did not explicitly
+activate the session. These are potential confounders in the old results.
+[Apple's Mach error definitions](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/message.h)
+
+Codemagic documents [iOS simulator testing](https://docs.codemagic.io/yaml-testing/testing/)
+and [temporary access to the build VM](https://docs.codemagic.io/troubleshooting/accessing-builder-machine-via-ssh/).
+Its public documentation does not establish that the specific M2/Xcode 26.0
+VM image exposes a working CoreAudio output to an unattended simulator.
+The failed run is an infrastructure suspect. The exact runner's rendering
+capability and the cause of the HAL startup failures remain unverified.
+
+The preflight uses a deterministic local 48 kHz mono PCM tone and two
+independent AVPlayer checks in an isolated XCTest host. It checks the explicit
+playback session setup, output route and bare player clock. A second player must
+advance and deliver at least 1,024 frames through a test-only passthrough tap.
+Each playback check permits five seconds, and a 60-second subprocess deadline
+also covers test launch and any synchronous AVFoundation startup stalls.
+Separate artifacts include the host audio inventory, host and simulator
+CoreAudio logs, the session snapshots around activation and playback, and the
+test result bundle. Successful PCM callbacks verify the simulator render path
+for this fixture. Physical audibility and AirPlay still require device evidence.
+
+On a local Mac with the test products already built, use
+`TEST_RUNNER_LIMUSIC_AUDIO_TEST_HOST=1 xcodebuild ... -only-testing:IntegratedNativeTests/AudioRenderingPreflightTests test-without-building`
+with the project's Limusic scheme and selected simulator destination. Use the same
+environment for the two render suites. Run startup, offline and widget test
+invocations with the normal app host.
+
+- If setup fails or the plain player cannot advance on an output route and
+  the HAL failure recurs, report simulator audio infrastructure as blocked on
+  that image. Give Codemagic the build/image/runtime identifiers and ask
+  whether CoreAudio output is supported for the unattended session, including
+  whether a GUI session or different image is required.
+- If plain playback advances and the passthrough tap fails, investigate
+  simulator MediaToolbox tap support and its error separately from routing.
+- If both checks pass, the EQ and crossfade suites run with their existing
+  PCM/overlap/seek/handoff assertions. A failure at that point requires
+  investigation of the feature or its test fixture.
+- A failed, missing or timed-out preflight records both dependent suites as
+  `not_run` and fails the normal IPA gate. The frequency-response and other
+  feature suites still run. Neither a test that did not run nor an absent
+  result bundle can count as a pass.
+
+If the hosted render path is blocked, propose a separately approved unsigned
+`Limusic-device-validation-UNVERIFIED-<short-sha>.ipa` from the exact integration
+revision on an available Mac, using the existing Debug arm64 app and widget
+packaging steps. Give the candidate a source SHA, SHA-256 checksum and explicit
+**EQ and crossfade playback unverified** status in its artifact name and
+companion manifest. Keep it separate from the integrated workflow, its success
+marker and release artifacts. Sign the app and widget with the matching
+provisioning and App Group entitlements for physical acceptance, then run the
+matrix below. No new hosted build or IPA was produced for this investigation.
 
 ### One signed device acceptance pass
 

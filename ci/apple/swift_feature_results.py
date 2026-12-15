@@ -8,7 +8,9 @@ REQUIRED={
     'NativeIntegrationTests':2,
     'OfflineCompletionTests':1,
     'AudioCapabilityTests':1,
-    'EqualizerTests':2,
+    'EqualizerDSPTests':1,
+    'AudioRenderingPreflightTests':1,
+    'EqualizerTests':1,
     'CrossfadeTests':2,
     'WidgetPublisherTests':1,
 }

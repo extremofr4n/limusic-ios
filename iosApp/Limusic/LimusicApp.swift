@@ -6,16 +6,28 @@ import ComposeApp
 @main
 struct LimusicApp: App {
     @UIApplicationDelegateAdaptor(DownloadAppDelegate.self) private var downloadDelegate
+
+    static var isAudioTestHost: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        ProcessInfo.processInfo.environment["LIMUSIC_AUDIO_TEST_HOST"] == "1"
+        #else
+        false
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
-            ComposeRoot()
-                .ignoresSafeArea(.all)
-                // limusic:// links (Discord sign-in redirect, shared tracks, room invites) reach the
-                // Kotlin router through MainViewControllerKt, which stores them until Compose is up.
-                .onOpenURL { url in
-                    if url == WidgetSnapshot.openURL { return }
-                    MainViewControllerKt.handleOpenUrl(url: url.absoluteString)
-                }
+            if Self.isAudioTestHost {
+                Color.clear
+            } else {
+                ComposeRoot()
+                    .ignoresSafeArea(.all)
+                    // The Kotlin router stores limusic:// links until Compose is up.
+                    .onOpenURL { url in
+                        if url == WidgetSnapshot.openURL { return }
+                        MainViewControllerKt.handleOpenUrl(url: url.absoluteString)
+                    }
+            }
         }
     }
 }
@@ -42,6 +54,10 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {
+        if LimusicApp.isAudioTestHost {
+            completionHandler()
+            return
+        }
         MainViewControllerKt.handleBackgroundDownloads(identifier: identifier, completion: DownloadCompletion(completionHandler))
     }
 }

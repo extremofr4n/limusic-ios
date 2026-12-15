@@ -58,19 +58,68 @@ python3 "$pipeline_dir/verify_integrated.py" widget-plist "$sim_app/PlugIns/Limu
 python3 "$pipeline_dir/swift_feature_results.py" plan "$output_dir/swift-test-plan.txt"
 test -s "$output_dir/swift-test-plan.txt"
 swift_status=0
+audio_preflight_passed=false
+bounded=(python3 "$pipeline_dir/bounded_command.py")
+xctest=(xcodebuild -project iosApp/Limusic.xcodeproj -scheme Limusic -configuration Debug
+    -destination "platform=iOS Simulator,id=$simulator" -derivedDataPath "$output_dir/simulator-build"
+    -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="")
+unset TEST_RUNNER_LIMUSIC_AUDIO_TEST_HOST
 while read -r bundle suite; do
     results="$output_dir/swift-features/$suite"
     mkdir -p "$results"
-    xcodebuild -project iosApp/Limusic.xcodeproj -scheme Limusic -configuration Debug \
-        -destination "platform=iOS Simulator,id=$simulator" -derivedDataPath "$output_dir/simulator-build" \
-        -only-testing:"$bundle/$suite" -resultBundlePath "$results/Results.xcresult" \
-        -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
-        CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" test-without-building \
-        2>&1 | tee "$results/test.log" || swift_status=1
-    if xcrun xcresulttool get test-results summary --path "$results/Results.xcresult" > "$results/summary.json"; then
-        python3 "$pipeline_dir/swift_feature_results.py" check "$suite" "$results/summary.json" || swift_status=1
+    launch=(env)
+    case "$suite" in
+        EqualizerTests|CrossfadeTests)
+            if [ "$audio_preflight_passed" != true ]; then
+                printf 'not_run: audio rendering preflight failed or did not complete\n' | tee "$results/status.txt"
+                swift_status=1
+                continue
+            fi
+            launch=(env TEST_RUNNER_LIMUSIC_AUDIO_TEST_HOST=1 "${bounded[@]}" 75)
+            ;;
+        AudioRenderingPreflightTests|EqualizerDSPTests)
+            launch=(env TEST_RUNNER_LIMUSIC_AUDIO_TEST_HOST=1 "${bounded[@]}" 60)
+            ;;
+    esac
+    if [ "$suite" = AudioRenderingPreflightTests ]; then
+        {
+            sw_vers
+            pgrep -x coreaudiod || true
+            if launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+                echo "GUI launchd domain available"
+            else
+                echo "GUI launchd domain unavailable"
+            fi
+            "${bounded[@]}" 12 system_profiler SPAudioDataType || true
+        } > "$results/host-audio.log" 2>&1
+    fi
+    suite_status=0
+    "${launch[@]}" "${xctest[@]}" -only-testing:"$bundle/$suite" \
+        -resultBundlePath "$results/Results.xcresult" test-without-building \
+        2>&1 | tee "$results/test.log" || suite_status=$?
+    if [ "$suite_status" -eq 124 ]; then
+        "${bounded[@]}" 10 xcrun simctl terminate "$simulator" com.simohypers.limusic \
+            >> "$results/test.log" 2>&1 || true
+    fi
+    if ! "${bounded[@]}" 15 xcrun xcresulttool get test-results summary --path "$results/Results.xcresult" \
+        > "$results/summary.json" || \
+        ! python3 "$pipeline_dir/swift_feature_results.py" check "$suite" "$results/summary.json"; then
+        if [ "$suite_status" -eq 0 ]; then suite_status=1; fi
+    fi
+    if [ "$suite_status" -eq 0 ]; then
+        echo passed > "$results/status.txt"
     else
+        printf 'failed (exit %s)\n' "$suite_status" > "$results/status.txt"
         swift_status=1
+    fi
+    if [ "$suite" = AudioRenderingPreflightTests ]; then
+        if [ "$suite_status" -eq 0 ]; then audio_preflight_passed=true; fi
+        predicate='eventMessage CONTAINS[c] "HALC_ProxyIOContext" OR (process == "coreaudiod" AND (messageType == error OR messageType == fault))'
+        "${bounded[@]}" 12 /usr/bin/log show --last 3m --style compact --predicate "$predicate" \
+            > "$results/host-coreaudio.log" 2>&1 || true
+        "${bounded[@]}" 12 xcrun simctl spawn "$simulator" log show --last 3m --style compact --predicate "$predicate" \
+            > "$results/simulator-coreaudio.log" 2>&1 || true
     fi
 done < "$output_dir/swift-test-plan.txt"
 test "$swift_status" -eq 0

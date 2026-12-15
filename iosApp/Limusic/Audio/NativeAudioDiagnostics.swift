@@ -6,6 +6,9 @@ import ComposeApp
 enum NativeAudioDiagnostics {
     static var bootSucceeded: Bool { MainViewControllerKt.nativeStartupSucceeded() }
     static var capabilities: String { NativeAudioEffectsKt.integratedAudioCapabilities() }
+    static func installProbeEqualizer() {
+        NativeAudioEffectsKt.installNativeEqualizer(renderer: NativeEqualizerHost.shared)
+    }
     static func processedFrames(_ item: AVPlayerItem) -> UInt64 { LiAudioEqualizer.processedFrames(for: item) }
     static func configure(_ item: AVPlayerItem, bands: String, preamp: Double,
                           callback: @escaping (String?) -> Void) {

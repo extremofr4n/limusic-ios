@@ -12,7 +12,7 @@ final class AudioCapabilityTests: XCTestCase {
     }
 }
 
-final class EqualizerTests: XCTestCase {
+final class EqualizerDSPTests: XCTestCase {
     func testLinkedNativeProcessorRendersSixDbAtOneKhz() throws {
         let input = (0..<48000).map { Float(0.1 * sin(2 * .pi * 1000 * Double($0) / 48000)) }
         var bands = Array(repeating: 0.0, count: 10); bands[5] = 6
@@ -21,7 +21,14 @@ final class EqualizerTests: XCTestCase {
         let db = 20 * log10(rms / (0.1 / sqrt(2)))
         XCTAssertEqual(db, 6, accuracy: 0.15)
     }
+}
+
+final class EqualizerTests: XCTestCase {
     @MainActor func testAVPlayerActuallyDeliversLocalPcmThroughTheTap() async throws {
+        continueAfterFailure = false
+        assertIsolatedAudioHost()
+        try activateFixturePlaybackSession()
+        defer { try? AVAudioSession.sharedInstance().setActive(false) }
         let url = try audioFixture()
         defer { try? FileManager.default.removeItem(at: url) }
         let item = AVPlayerItem(url: url)
@@ -30,8 +37,8 @@ final class EqualizerTests: XCTestCase {
         let attached = expectation(description: "native audio tap attached")
         var failure: String?
         NativeAudioDiagnostics.configure(item, bands: "0,0,0,0,0,6,0,0,0,0", preamp: -6) { error in
-            if let error { failure = error }
-            else { attached.fulfill() }
+            failure = error
+            attached.fulfill()
         }
         await fulfillment(of: [attached], timeout: 10)
         XCTAssertNil(failure)
@@ -48,10 +55,14 @@ final class EqualizerTests: XCTestCase {
 
 final class CrossfadeTests: XCTestCase {
     @MainActor func testRealBackendOverlapsEqPausesBothDecksAndPromotesOnce() async throws {
+        continueAfterFailure = false
+        assertIsolatedAudioHost()
+        NativeAudioDiagnostics.installProbeEqualizer()
         let url = try audioFixture()
         defer { try? FileManager.default.removeItem(at: url) }
         let probe = NativePlayerProbeHandle()
-        defer { probe.close() }
+        defer { probe.close(); try? AVAudioSession.sharedInstance().setActive(false) }
+        defer { logAudioSession("crossfade teardown") }
         probe.enableReferenceEqualizer()
         probe.start(url)
         var deadline = Date().addingTimeInterval(15)
@@ -79,10 +90,13 @@ final class CrossfadeTests: XCTestCase {
     }
 
     @MainActor func testSeekingDuringOverlapCancelsIncomingWithoutPromotion() async throws {
+        continueAfterFailure = false
+        assertIsolatedAudioHost()
         let url = try audioFixture()
         defer { try? FileManager.default.removeItem(at: url) }
         let probe = NativePlayerProbeHandle()
-        defer { probe.close() }
+        defer { probe.close(); try? AVAudioSession.sharedInstance().setActive(false) }
+        defer { logAudioSession("crossfade seek teardown") }
         probe.start(url)
         let deadline = Date().addingTimeInterval(15)
         while !probe.overlapping && Date() < deadline && probe.error == nil {
@@ -101,7 +115,7 @@ final class CrossfadeTests: XCTestCase {
 
 }
 
-private func audioFixture() throws -> URL {
+func audioFixture() throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
     let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1))
     let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 192000))
@@ -109,6 +123,11 @@ private func audioFixture() throws -> URL {
     let samples = try XCTUnwrap(buffer.floatChannelData)[0]
     for i in 0..<192000 { samples[i] = Float(0.05 * sin(2 * .pi * 1000 * Double(i) / 48000)) }
     let file = try AVAudioFile(forWriting: url, settings: format.settings)
-    try file.write(from: buffer)
+    do {
+        try file.write(from: buffer)
+    } catch {
+        try? FileManager.default.removeItem(at: url)
+        throw error
+    }
     return url
 }

@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.simohypers.limusic.data.mediaservice
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
+import com.simohypers.limusic.data.dataStore.DataStoreManagerImpl
+import com.simohypers.limusic.domain.data.entities.NewFormatEntity
 import com.simohypers.limusic.domain.data.player.*
 import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.domain.mediaservice.player.MediaPlayerListener
@@ -11,9 +16,9 @@ import kotlinx.coroutines.flow.flowOf
 /** Hosted-test seam: exercises the actual backend, with immutable configuration flows.
  * No UI or network endpoint invokes it. Uses fresh local fixtures and restores video ownership.
  */
-class IosAudioAcceptanceProbe(streams: StreamRepository, settings: DataStoreManager) {
+class IosAudioAcceptanceProbe {
     private val previous = IosPlayback.player
-    private val backend = AvPlayerMediaPlayer(streams, settings,
+    private val backend = AvPlayerMediaPlayer(LocalFixtureStreams, DataStoreManagerImpl(FixturePreferences),
         fadeEnabledChanges = flowOf(DataStoreManager.TRUE), fadeDurationChanges = flowOf(1000),
         skipAlbumChanges = flowOf(DataStoreManager.FALSE))
     var transitions: Int = 0
@@ -43,4 +48,37 @@ class IosAudioAcceptanceProbe(streams: StreamRepository, settings: DataStoreMana
         backend.release()
         if (IosPlayback.player == null) IosPlayback.player = previous
     }
+}
+
+private object FixturePreferences : DataStore<Preferences> {
+    override val data = flowOf(emptyPreferences())
+    override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
+        error("Audio fixtures must not write preferences")
+}
+
+private object LocalFixtureStreams : StreamRepository {
+    private fun unexpectedLookup(): Nothing = error("Audio fixtures must use local file URLs")
+
+    override suspend fun insertNewFormat(newFormat: NewFormatEntity) = unexpectedLookup()
+    override fun getNewFormat(videoId: String) = unexpectedLookup()
+    override suspend fun getFormatFlow(videoId: String) = unexpectedLookup()
+    override fun getStream(
+        dataStoreManager: DataStoreManager,
+        videoId: String,
+        isDownloading: Boolean,
+        isVideo: Boolean,
+        muxed: Boolean,
+    ) = unexpectedLookup()
+    override fun initPlayback(
+        playback: String,
+        cpn: String,
+        playlistId: String?,
+        params: Map<String, String>?,
+    ) = unexpectedLookup()
+    override suspend fun takePlaybackPing(videoId: String) = unexpectedLookup()
+    override fun getFullMetadata(videoId: String) = unexpectedLookup()
+    override fun is403Url(url: String) = unexpectedLookup()
+    // The real backend invalidates a stream on AVPlayer failure even for local fixtures.
+    override suspend fun invalidateFormat(videoId: String) = Unit
+    override fun getExtractSource(videoId: String, streamUrl: String?) = unexpectedLookup()
 }
