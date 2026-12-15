@@ -857,7 +857,10 @@ internal class AvPlayerMediaPlayer(
             player.play()
             applyRate()
         }
-        if (fadeJob != null) incoming?.takeIf { it.effectsReady }?.player?.play()
+        if (fadeJob != null) incoming?.takeIf { it.effectsReady }?.player?.let { standby ->
+            standby.play()
+            standby.rate = rate
+        }
     }
 
     private fun clearStartupObserver() {
@@ -921,7 +924,7 @@ internal class AvPlayerMediaPlayer(
 
     private fun tick() {
         val item = playerItem ?: return
-        if (stopped) return
+        if (stopped || (currentState == PlayerConstants.STATE_ENDED && !isPlaying)) return
         if (item.status == AVPlayerItemStatusFailed) {
             if (!reportedFailure) {
                 reportedFailure = true
@@ -1013,7 +1016,7 @@ internal class AvPlayerMediaPlayer(
         val speed = _playbackParameters.speed.coerceIn(0.25f, 4f)
         if (effectsReady && (isPlaying || _playWhenReady)) {
             player.rate = speed
-            if (fadeJob != null) incoming?.player?.rate = speed
+            if (fadeJob != null) incoming?.takeIf { it.effectsReady }?.player?.rate = speed
         }
     }
 
@@ -1050,7 +1053,8 @@ internal class AvPlayerMediaPlayer(
             effectsConfiguring = false
             effectsReady = error == null
             if (error != null) effectFailure(error)
-            else if (!isPlaying) startOutput(item, startImmediately)
+            else if (isPlaying) applyRate()
+            else startOutput(item, startImmediately)
         }
     }
 
@@ -1075,6 +1079,7 @@ internal class AvPlayerMediaPlayer(
                         Logger.w("AudioEffects", "Next item cannot apply EQ; normal transition will surface the error")
                     } else if (fadeJob != null && _playWhenReady) {
                         deck.player.play()
+                        deck.player.rate = _playbackParameters.speed.coerceIn(0.25f, 4f)
                     }
                 }
                 else -> Unit
