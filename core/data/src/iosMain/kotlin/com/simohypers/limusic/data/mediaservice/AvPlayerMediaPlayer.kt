@@ -174,6 +174,9 @@ internal class AvPlayerMediaPlayer(
     private var index = -1
     private var playerItem: AVPlayerItem? = null
     private var activeLease: String? = null
+    private var effectsReady = false
+    private var effectsVersion = 0L
+    private var effectTimeout: Job? = null
     private val leaseCleanup = CoroutineScope(Dispatchers.IO)
     private var endObserver: NSObjectProtocol? = null
     private var failureObserver: NSObjectProtocol? = null
@@ -260,8 +263,7 @@ internal class AvPlayerMediaPlayer(
         progressMark = TimeSource.Monotonic.markNow()
         healthyMark = null
         Logger.i("AvPlayer", "play at ${currentPosition}ms")
-        player.play()
-        applyRate()
+        playerItem?.let { if (effectsReady) startOutput() else configureActiveEqualizer(it) }
         tick()
     }
 
@@ -439,7 +441,7 @@ internal class AvPlayerMediaPlayer(
         if (same) {
             // The playing item stays; only the order around it changed.
             if (playWhenReady != null) {
-                if (playWhenReady) player.play() else player.pause()
+                if (playWhenReady) play() else pause()
             }
             notifyTimeline()
         } else {
@@ -566,7 +568,7 @@ internal class AvPlayerMediaPlayer(
         IosEqualizer.settings(bandsDb, preampDb)
         // The handler emits the stored curve at startup and on every change, including while a
         // track plays: re-attaching is what makes the slider audible without a restart.
-        IosEqualizer.applyTo(playerItem)
+        playerItem?.let(::configureActiveEqualizer)
     }
 
     // ---------------------------------------------------------------- listeners
@@ -835,7 +837,6 @@ internal class AvPlayerMediaPlayer(
         releaseActiveLease()
         activeLease = lease
         attachItemObserver(newItem)
-        IosEqualizer.applyTo(newItem)
         // A reload starts a fresh watch window: the stall report belongs to the item we just left.
         // recoveryAttempts is deliberately kept so a track that keeps dying still stops after 3 tries.
         stallReported = false
@@ -866,13 +867,49 @@ internal class AvPlayerMediaPlayer(
             )
             lastKnownPositionMs = startMs
         }
-        if (_playWhenReady) {
-            player.play()
-            applyRate()
-        } else {
-            player.pause()
-        }
+        configureActiveEqualizer(newItem)
         return true
+    }
+
+    private fun startOutput() {
+        if (!_playWhenReady || !effectsReady) return
+        progressMark = TimeSource.Monotonic.markNow()
+        player.play()
+        applyRate()
+    }
+
+    private fun configureActiveEqualizer(item: AVPlayerItem) {
+        val version = ++effectsVersion
+        effectTimeout?.cancel()
+        effectsReady = false
+        effectTimeout = scope.launch {
+            delay(STARTUP_STALL_AFTER_MS)
+            if (playerItem === item && version == effectsVersion) {
+                ++effectsVersion
+                IosEqualizer.detach(item)
+                effectFailure("Equalizer did not finish configuring. Playback paused.")
+            }
+        }
+        IosEqualizer.applyTo(item) { error ->
+            if (playerItem !== item || version != effectsVersion) return@applyTo
+            effectTimeout?.cancel()
+            effectsReady = error == null
+            if (error != null) effectFailure(error)
+            else if (isPlaying) applyRate()
+            else startOutput()
+        }
+    }
+
+    private fun effectFailure(message: String) {
+        effectsReady = false
+        _playWhenReady = false
+        player.pause()
+        notifyLoading(false)
+        notifyIsPlaying(false)
+        Logger.e("Equalizer", message)
+        listeners.toList().forEach { listener ->
+            listener.onPlayerError(PlayerError(errorCode = -10001, errorCodeName = "EQUALIZER_UNAVAILABLE", message = message))
+        }
     }
 
     private fun failLoad(
@@ -981,7 +1018,7 @@ internal class AvPlayerMediaPlayer(
 
     private fun tick() {
         val item = playerItem ?: return
-        if (stopped) return
+        if (stopped || !effectsReady) return
         if (item.status == AVPlayerItemStatusFailed) {
             if (!reportedFailure) {
                 reportedFailure = true

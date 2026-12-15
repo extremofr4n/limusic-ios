@@ -25,6 +25,8 @@ targets:
       - path: Limusic
       - path: SharedWidget
     dependencies:
+      - sdk: MediaToolbox.framework
+      - sdk: AudioToolbox.framework
       - target: LimusicWidget
         embed: true
     settings:
@@ -38,6 +40,7 @@ targets:
         # The equalizer's Objective-C leaf (MTAudioProcessingTap + the portable C DSP) is exposed to
         # Swift through this header; the .c/.m files live under Limusic/Audio and are part of the
         # target's sources.
+        CLANG_ENABLE_OBJC_ARC: YES
         SWIFT_OBJC_BRIDGING_HEADER: "$(SRCROOT)/Limusic/Audio/Audio-Bridging-Header.h"
         # One self-contained executable: Xcode 26 would otherwise split the app into
         # Limusic + Limusic.debug.dylib, which the sideloader then has to sign as well.

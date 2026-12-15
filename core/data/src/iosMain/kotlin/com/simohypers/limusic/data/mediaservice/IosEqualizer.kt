@@ -45,6 +45,7 @@ object IosEqualizer {
 
     private var renderer: IosEqualizerRenderer? = null
     private var bandsCsv: String = ""
+    private var hasGain = false
     private var preampDb: Double = 0.0
 
     /** Called once by the Swift host; the player is created afterwards, so this is never racy. */
@@ -60,29 +61,22 @@ object IosEqualizer {
         bandsDb: List<Float>,
         preampDb: Float,
     ) {
-        bandsCsv =
-            bandsDb
-                .take(10)
-                .joinToString(",") { gain ->
-                    (if (gain.isFinite()) gain.coerceIn(-60f, 60f) else 0f).toString()
-                }
+        val gains = bandsDb.take(10).map { if (it.isFinite()) it.coerceIn(-60f, 60f) else 0f }
+        bandsCsv = gains.joinToString(",")
         this.preampDb = if (preampDb.isFinite()) preampDb.coerceIn(-60f, 60f).toDouble() else 0.0
+        hasGain = this.preampDb != 0.0 || gains.any { it != 0f }
     }
 
     /** Attaches the stored curve to [item], or detaches it when the curve is flat. */
-    fun applyTo(item: AVPlayerItem?) {
-        val target = item ?: return
-        val renderer =
-            renderer ?: run {
-                Logger.w(TAG, "No native equalizer renderer installed; playing without it")
-                return
-            }
-        renderer.apply(target, bandsCsv, preampDb) { error ->
-            if (error == null) {
-                Logger.d(TAG, "equalizer attached")
-            } else {
-                Logger.w(TAG, error)
-            }
+    fun applyTo(item: AVPlayerItem, result: (String?) -> Unit) {
+        val renderer = renderer
+        if (renderer == null) {
+            result(if (hasGain) "Native equalizer renderer is unavailable." else null)
+            return
+        }
+        renderer.apply(item, bandsCsv, preampDb) { error ->
+            if (error == null) Logger.d(TAG, "equalizer attached") else Logger.w(TAG, error)
+            result(error)
         }
     }
 

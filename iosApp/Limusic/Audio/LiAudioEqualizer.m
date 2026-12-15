@@ -149,7 +149,7 @@ static char association;
                 p->_lastPosition=isfinite(position)?position:0; p->_lastFrames=frames;
                 if(!p->_reported && (LiEQStatus(p->_dsp)<0 || p->_withoutProcessing>2)) {
                     p->_reported=YES;
-                    if(p.callback) p.callback(@"Equalizer is not processing this format or output route; playing without it.");
+                    if(p.callback) p.callback(@"Equalizer is not processing this format or output route. Playback paused; disable EQ to use the original playback path.");
                 }
             }];
             [[NSRunLoop mainRunLoop] addTimer:processor.watchdog forMode:NSRunLoopCommonModes];
