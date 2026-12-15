@@ -3,6 +3,7 @@
 package com.simohypers.limusic
 
 import com.simohypers.limusic.data.mediaservice.IosEqualizer
+import com.simohypers.limusic.data.mediaservice.IosAudioAcceptanceProbe
 import com.simohypers.limusic.data.mediaservice.IosEqualizerRenderer
 import platform.AVFoundation.AVPlayerItem
 
@@ -52,4 +53,57 @@ fun installNativeEqualizer(renderer: NativeEqualizerRenderer) {
             override fun detach(item: AVPlayerItem) = renderer.detach(item)
         },
     )
+}
+
+fun integratedAudioCapabilities(): String = listOf(
+    "downloads" to com.simohypers.limusic.expect.PlatformCapabilities.downloads,
+    "storageStats" to com.simohypers.limusic.expect.PlatformCapabilities.storageStats,
+    "crossfade" to com.simohypers.limusic.expect.PlatformCapabilities.crossfade,
+    "equalizer" to com.simohypers.limusic.expect.PlatformCapabilities.equalizer,
+).joinToString(";") { "${it.first}=${it.second}" }
+
+interface NativePlayerProbe {
+    val position: Long
+    val nextPosition: Long
+    val index: Int
+    val overlapping: Boolean
+    val transitions: Int
+    val error: String?
+    val activeItem: AVPlayerItem?
+    val standbyItem: AVPlayerItem?
+    val standbyReady: Boolean
+    fun start(url: String)
+    fun enableReferenceEqualizer()
+    fun pause()
+    fun play()
+    fun next()
+    fun replaceUpcoming(url: String)
+    fun append(url: String)
+    fun seek(positionMs: Long)
+    fun close()
+}
+
+/** Called only by the hosted XCTest fixture; no second player is constructed by app flows. */
+fun createNativePlayerProbe(crossfade: Boolean): NativePlayerProbe {
+    val probe = IosAudioAcceptanceProbe(crossfade)
+    return object : NativePlayerProbe {
+        override val position get() = probe.position
+        override val nextPosition get() = probe.nextPosition
+        override val index get() = probe.index
+        override val overlapping get() = probe.overlapping
+        override val transitions get() = probe.transitions
+        override val error get() = probe.error
+        override val activeItem get() = probe.activeItem
+        override val standbyItem get() = probe.standbyItem
+        override val standbyReady get() = probe.standbyReady
+        override fun start(url: String) = probe.start(url)
+        override fun enableReferenceEqualizer() = probe.enableReferenceEqualizer()
+        override fun pause() = probe.pause()
+        override fun play() = probe.play()
+        override fun next() = probe.next()
+        override fun replaceUpcoming(url: String) = probe.replaceUpcoming(url)
+        override fun append(url: String) = probe.append(url)
+        override fun seek(positionMs: Long) = probe.seek(positionMs)
+        override fun close() = probe.close()
+    }
 }

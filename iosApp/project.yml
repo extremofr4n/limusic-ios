@@ -94,6 +94,21 @@ targets:
         FRAMEWORK_SEARCH_PATHS:
           - "$(inherited)"
           - "$(SRCROOT)/../composeApp/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
+  IntegratedNativeTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: IntegrationTests
+      - path: AudioTestSupport
+    dependencies:
+      - target: Limusic
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+        FRAMEWORK_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/../composeApp/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
 schemes:
   Limusic:
     build:
@@ -104,4 +119,4 @@ schemes:
     archive:
       config: Release
     test:
-      targets: [LimusicWidgetTests]
+      targets: [IntegratedNativeTests, LimusicWidgetTests]

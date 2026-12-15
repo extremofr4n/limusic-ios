@@ -1,6 +1,8 @@
 package com.simohypers.limusic.data.mediaservice
 
 import com.simohypers.limusic.common.MERGING_DATA_TYPE
+import com.simohypers.limusic.common.boundedAudioFadeMs
+import com.simohypers.limusic.common.linearAudioGains
 import com.simohypers.limusic.data.io.iosPathOf
 import com.simohypers.limusic.domain.data.entities.NewFormatEntity
 import com.simohypers.limusic.domain.data.player.GenericCastState
@@ -23,6 +25,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.IO
@@ -172,6 +175,9 @@ private data class ResolvedStream(
 internal class AvPlayerMediaPlayer(
     private val streamRepository: StreamRepository,
     private val dataStoreManager: DataStoreManager,
+    fadeEnabledChanges: Flow<String> = dataStoreManager.crossfadeEnabled,
+    fadeDurationChanges: Flow<Int> = dataStoreManager.crossfadeDuration,
+    skipAlbumChanges: Flow<String> = dataStoreManager.crossfadeSkipAlbum,
 ) : MediaPlayerInterface {
     private fun makePlayer() = AVPlayer().apply {
         automaticallyWaitsToMinimizeStalling = true
@@ -193,6 +199,13 @@ internal class AvPlayerMediaPlayer(
 
     private var player = makePlayer()
     private var prepared: Deck? = null
+    private var activeStream: ResolvedStream? = null
+    private var edgeWatch: Job? = null
+    private var fadeJob: Job? = null
+    private var fadeFraction = 0.0
+    private var fadeEnabled = false
+    private var requestedFadeMs = 5_000
+    private var skipAlbumFade = false
     private var warmingSlot: QueueSlot? = null
     private var warmingUrl: Deferred<ResolvedStream?>? = null
     private var warmRevision = 0L
@@ -298,6 +311,9 @@ internal class AvPlayerMediaPlayer(
                     tick()
                 }
             }
+        scope.launch { fadeEnabledChanges.collect { fadeEnabled = it == DataStoreManager.TRUE; updateFadePolicy() } }
+        scope.launch { fadeDurationChanges.collect { requestedFadeMs = it; updateFadePolicy() } }
+        scope.launch { skipAlbumChanges.collect { skipAlbumFade = it == DataStoreManager.TRUE; updateFadePolicy() } }
         IosPlayback.player = player
     }
 
@@ -318,6 +334,10 @@ internal class AvPlayerMediaPlayer(
         }
         Logger.i("AvPlayer", "play at ${currentPosition}ms")
         playerItem?.let { if (effectsReady) startOutput() else configureActiveEqualizer(it) }
+        if (fadeJob != null) prepared?.player?.let { standby ->
+            standby.play()
+            standby.rate = _playbackParameters.speed.coerceIn(0.25f, 4f)
+        }
         tick()
     }
 
@@ -326,6 +346,7 @@ internal class AvPlayerMediaPlayer(
         clearStartupMeasurement()
         Logger.i("AvPlayer", "pause at ${currentPosition}ms")
         player.pause()
+        if (fadeJob != null) prepared?.player?.pause()
         tick()
     }
 
@@ -349,6 +370,7 @@ internal class AvPlayerMediaPlayer(
     }
 
     override fun seekTo(positionMs: Long) {
+        if (fadeJob != null) invalidateWarmup()
         // A seek is deliberate progress, not a stall: restart the watchdog window from here.
         // Never land past the catalog end, even if the caller used the item's inflated length.
         val target = if (expectedDurationMs > 0L) positionMs.coerceIn(0L, expectedDurationMs) else positionMs
@@ -619,7 +641,17 @@ internal class AvPlayerMediaPlayer(
         }
 
     override var crossfadeSuppressed: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            updateFadePolicy()
+        }
     override var albumTrackIds: Set<String> = emptySet()
+        set(value) {
+            if (field == value) return
+            field = value
+            updateFadePolicy()
+        }
     override var skipSilenceEnabled: Boolean = false
 
     override fun setEqualizer(
@@ -678,8 +710,15 @@ internal class AvPlayerMediaPlayer(
     ) {
         val item = items.getOrNull(newIndex) ?: return
         val slot = queueSlot(newIndex)
+        if (positionMs == 0L && play && fadeJob != null) {
+            val deck = prepared
+            if (deck != null && deck.slot == slot && validDeck(deck) && deckPosition(deck) > 0L) {
+                promoteDeck(deck, reason)
+                return
+            }
+        }
         val readyDeck = prepared?.takeIf {
-            positionMs == 0L && it.slot == slot && validDeck(it) && it.prerolled
+            fadeJob == null && positionMs == 0L && it.slot == slot && validDeck(it) && it.prerolled
         }
         val warmed = warmingUrl?.takeIf {
             warmingSlot == slot && warmRevision == IosOfflineStore.playbackRevision.value
@@ -829,7 +868,12 @@ internal class AvPlayerMediaPlayer(
                 if (validDeck(deck) && standby.status == AVPlayerStatusReadyToPlay) {
                     val speed = _playbackParameters.speed.coerceIn(0.25f, 4f)
                     standby.prerollAtRate(speed) { ok ->
-                        scope.launch { if (prepared === deck) deck.prerolled = ok }
+                        scope.launch {
+                            if (prepared === deck) {
+                                deck.prerolled = ok
+                                if (ok) updateFadePolicy()
+                            }
+                        }
                     }
                     // Keep the preroll result and deck for promotion. Cancel a stalled preroll.
                     while (prepared === deck && !deck.prerolled && started.elapsedNow().inWholeMilliseconds < PRELOAD_TIMEOUT_MS) {
@@ -850,6 +894,12 @@ internal class AvPlayerMediaPlayer(
     }
 
     private fun invalidateWarmup() {
+        edgeWatch?.cancel()
+        edgeWatch = null
+        val wasFading = fadeJob != null
+        fadeJob?.cancel()
+        fadeJob = null
+        fadeFraction = 0.0
         warmingUrl?.cancel()
         warmingUrl = null
         warmingSlot = null
@@ -858,9 +908,13 @@ internal class AvPlayerMediaPlayer(
         secondWarmJob = null
         preResolveJob?.cancel()
         preResolveJob = null
-        val deck = prepared ?: return
+        val deck = prepared
         prepared = null
-        discardDeck(deck)
+        if (deck != null) discardDeck(deck)
+        if (wasFading) {
+            applyVolume()
+            listeners.toList().forEach { it.onCrossfadeStateChanged(false) }
+        }
     }
 
     private fun discardDeck(deck: Deck) {
@@ -871,7 +925,7 @@ internal class AvPlayerMediaPlayer(
         deck.lease?.let { leaseCleanup.launch { IosOfflineStore.release(it) } }
     }
 
-    private fun adoptDeck(deck: Deck) {
+    private fun adoptDeck(deck: Deck, start: Boolean = true) {
         timeObserver?.let { player.removeTimeObserver(it) }
         deck.player.cancelPendingPrerolls()
         deck.item.preferredForwardBufferDuration = 0.0
@@ -879,15 +933,142 @@ internal class AvPlayerMediaPlayer(
         playerItem = deck.item
         activeLease = deck.lease
         effectsReady = true
+        activeStream = deck.resolved
         expectedDurationMs = deck.resolved.durationMs
         startupSource = "preloaded"
+        progressMark = TimeSource.Monotonic.markNow()
         IosPlayback.player = player
         attachItemObserver(deck.item)
         observePlayerClock()
         applyVolume()
-        startOutput()
-        tick()
+        if (start) {
+            startOutput()
+            tick()
+        }
     }
+
+    private fun canFade(deck: Deck): Boolean {
+        val current = currentMediaItem ?: return false
+        val currentStream = activeStream ?: return false
+        val sameAlbum = current.mediaId in albumTrackIds && deck.slot.mediaId in albumTrackIds
+        return fadeEnabled && !crossfadeSuppressed && canPrepare(current, currentStream) &&
+            !(skipAlbumFade && sameAlbum) && nextSlots().firstOrNull() == deck.slot
+    }
+
+    private fun updateFadePolicy() {
+        val deck = prepared ?: return
+        if (fadeJob != null) {
+            if (!canFade(deck)) invalidateWarmup()
+            return
+        }
+        if (!deck.prerolled || !canFade(deck) || edgeWatch?.isActive == true) return
+        // Use the normal player clock to update duration and the watchdog. Poll only while a
+        // successor is ready, so the fade edge has finer resolution than the UI tick.
+        edgeWatch = scope.launch {
+            while (prepared === deck && canFade(deck) && freshEnough(deck.resolved)) {
+                if (beginFade(deck)) return@launch
+                delay(if (isPlaying) 100 else 400)
+            }
+        }
+    }
+
+    private fun beginFade(deck: Deck): Boolean {
+        if (!_playWhenReady || !isPlaying || !effectsReady || !validDeck(deck)) return false
+        val incomingSeconds = CMTimeGetSeconds(deck.item.duration)
+        if (!incomingSeconds.isFinite() || incomingSeconds <= 0.0) return false
+        val speed = _playbackParameters.speed.coerceIn(0.25f, 4f)
+        val outgoing = (lastDuration / speed).roundToLong()
+        val incoming = (incomingSeconds * 1000 / speed).roundToLong()
+        val remaining = ((lastDuration - currentPosition) / speed).roundToLong()
+        val length = boundedAudioFadeMs(requestedFadeMs, outgoing, incoming)
+        if (remaining !in 1L..length) return false
+        deck.player.cancelPendingPrerolls()
+        deck.item.preferredForwardBufferDuration = 0.0
+        deck.player.play()
+        deck.player.rate = speed
+        fadeJob = scope.launch {
+            val start = deckPosition(deck)
+            var lastSample = start
+            var lastProgress = TimeSource.Monotonic.markNow()
+            var rampDuration = remaining.toDouble()
+            while (prepared === deck && isActive) {
+                delay(20)
+                if (!_playWhenReady) {
+                    lastProgress = TimeSource.Monotonic.markNow()
+                    continue
+                }
+                val position = deckPosition(deck)
+                if (deck.item.status == AVPlayerItemStatusFailed ||
+                    (position <= lastSample && lastProgress.elapsedNow().inWholeMilliseconds > 750)
+                ) {
+                    Logger.w("AvPlayer", "Incoming overlap stalled; restoring outgoing gain")
+                    invalidateWarmup()
+                    blockedWarmSlot = deck.slot
+                    return@launch
+                }
+                if (position <= lastSample) continue
+                if (lastSample == start) {
+                    rampDuration = minOf(rampDuration, ((lastDuration - currentPosition) / speed).toDouble().coerceAtLeast(1.0))
+                }
+                lastSample = position
+                lastProgress = TimeSource.Monotonic.markNow()
+                fadeFraction = ((position - start) / speed / rampDuration).coerceIn(0.0, 1.0)
+                applyVolume()
+                if (fadeFraction >= 1.0) {
+                    promoteDeck(deck, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+                    return@launch
+                }
+            }
+        }
+        listeners.toList().forEach { it.onCrossfadeStateChanged(true) }
+        return true
+    }
+
+    private fun deckPosition(deck: Deck): Long {
+        val seconds = CMTimeGetSeconds(deck.player.currentTime())
+        return if (seconds.isFinite() && seconds >= 0) (seconds * 1000).roundToLong() else 0L
+    }
+
+    private fun promoteDeck(deck: Deck, reason: Int) {
+        if (prepared !== deck || nextSlots().firstOrNull() != deck.slot) return
+        val position = deckPosition(deck)
+        prepared = null
+        fadeJob?.cancel()
+        fadeJob = null
+        invalidateWarmup()
+        clearStartupMeasurement()
+        resolveJob?.cancel()
+        detachItemObserver()
+        IosEqualizer.detach(playerItem)
+        player.pause()
+        player.replaceCurrentItemWithPlayerItem(null)
+        releaseActiveLease()
+        index = deck.slot.index
+        pendingPositionMs = position
+        lastKnownPositionMs = position
+        progressPositionMs = position
+        healthyMark = null
+        recoveryAttempts = 0
+        reportedFailure = false
+        stallReported = false
+        endHandled = false
+        durationMismatchLogged = false
+        itemHasPlayed = true
+        adoptDeck(deck, start = false)
+        val seconds = CMTimeGetSeconds(deck.item.duration)
+        lastDuration = if (seconds.isFinite() && seconds > 0.0) (seconds * 1000).roundToLong() else 0L
+        lastBufferedPosition = bufferedEndMs(deck.item)
+        listeners.toList().forEach { it.onMediaItemTransition(currentMediaItem, reason) }
+        notifyTimeline()
+        listeners.toList().forEach { it.onCrossfadeStateChanged(false) }
+        if (playerItem === deck.item) tick()
+    }
+
+    internal val overlapping: Boolean get() = fadeJob != null
+    internal val activeItem: AVPlayerItem? get() = playerItem
+    internal val standbyItem: AVPlayerItem? get() = prepared?.item
+    internal val standbyReady: Boolean get() = prepared?.let { it.prerolled && validDeck(it) } == true
+    internal val standbyPosition: Long get() = prepared?.let(::deckPosition) ?: 0L
 
     private fun observePlayerClock() {
         timeObserver = player.addPeriodicTimeObserverForInterval(CMTimeMakeWithSeconds(0.5, 600), null) { tick() }
@@ -1032,6 +1213,7 @@ internal class AvPlayerMediaPlayer(
         }
         startupMark?.let { Logger.i("PlaybackLatency", "source=$startupSource resolved_ms=${it.elapsedNow().inWholeMilliseconds}") }
 
+        activeStream = stream
         expectedDurationMs =
             if (stream.durationMs > 0L) stream.durationMs else expectedDurationMs
         endHandled = false
@@ -1132,6 +1314,7 @@ internal class AvPlayerMediaPlayer(
 
     private fun effectFailure(message: String) {
         effectsReady = false
+        invalidateWarmup()
         _playWhenReady = false
         clearStartupMeasurement()
         player.pause()
@@ -1222,6 +1405,11 @@ internal class AvPlayerMediaPlayer(
 
     private fun onEnded() {
         Logger.i("AvPlayer", "ended at ${currentPosition}ms of ${lastDuration}ms")
+        val deck = prepared
+        if (deck != null && fadeJob != null && validDeck(deck) && deckPosition(deck) > 0L) {
+            promoteDeck(deck, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+            return
+        }
         if (repeatMode == PlayerConstants.REPEAT_MODE_ONE) {
             player.seekToTime(CMTimeMakeWithSeconds(0.0, 600))
             // A fresh pass deserves its own end detection.
@@ -1524,7 +1712,9 @@ internal class AvPlayerMediaPlayer(
     }
 
     private fun applyVolume() {
-        player.volume = (_volume * sleepFadeFactor).coerceIn(0f, 1f)
+        val (outgoing, incoming) = linearAudioGains(fadeFraction, _volume * sleepFadeFactor)
+        player.volume = outgoing
+        prepared?.player?.volume = if (fadeJob != null) incoming else 0f
     }
 
     private companion object {
