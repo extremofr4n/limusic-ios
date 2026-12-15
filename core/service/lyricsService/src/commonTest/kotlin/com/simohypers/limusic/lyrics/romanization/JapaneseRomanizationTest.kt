@@ -20,6 +20,23 @@ class JapaneseRomanizationTest {
         assertEquals("shin'ya", KanaRomanizer.romanize("しんや"))
         assertEquals("shinyaku", KanaRomanizer.romanize("しにゃく"))
     }
+    @Test fun normalizesNativeReadingsWithoutChangingOriginalGaps() {
+        val words = JapaneseWordJoiner()
+        words.append("", "私", "watakushi")
+        words.append("", "は", "ha")
+        words.append("", "東京", "tōkyō")
+        words.append("", "生", "nama")
+        words.append("", "ビール", "bi\u0304ru")
+        words.append(" / ", "生ビール", "nama bi\u0304ru")
+        words.append("、", "生", "nama")
+        words.append(" ", "キャラメル", "kyarameru")
+        words.append(" / ", "ラーメン", "ra\u0304men")
+        words.append(" / ", "Māori", null)
+        assertEquals(
+            "watashi wa toukyou namabiiru / namabiiru、nama kyarameru / raamen / Māori! 🎵",
+            words.finish("! 🎵"),
+        )
+    }
     @Test fun longVowelsAndMixedTextStayReadable() {
         // Existing Android convention uses explicit vowels, not mandatory macrons.
         assertEquals("raamen", KanaRomanizer.romanize("ラーメン"))

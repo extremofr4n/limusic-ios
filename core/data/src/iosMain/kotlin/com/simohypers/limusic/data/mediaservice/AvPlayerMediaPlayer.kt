@@ -660,18 +660,23 @@ internal class AvPlayerMediaPlayer(
      */
     private fun withoutRange(url: String): String = url.substringBefore("&range=")
 
+    private fun playbackUrl(url: String): NSURL? =
+        if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("file://")) {
+            NSURL.URLWithString(url)
+        } else {
+            NSURL.fileURLWithPath(url)
+        }
+
     private fun playResolved(
         targetIndex: Int,
         item: GenericMediaItem,
         url: String,
     ) {
         if (stopped || index != targetIndex || items.getOrNull(targetIndex)?.mediaId != item.mediaId) return
-        val nsUrl =
-            if (url.startsWith("http://") || url.startsWith("https://")) {
-                NSURL.URLWithString(url)
-            } else if (url.startsWith("file://")) NSURL.URLWithString(url)
-            else NSURL.fileURLWithPath(url)
-            ?: return
+        val nsUrl = playbackUrl(url) ?: run {
+            failLoad(item, "Invalid playback URL")
+            return
+        }
 
         detachItemObserver()
         val asset = AVURLAsset(uRL = nsUrl, options = null)
@@ -943,9 +948,8 @@ internal class AvPlayerMediaPlayer(
                 if (url == null) { failedPreloadId = next.mediaId; return@launch }
                 currentCoroutineContext().ensureActive()
                 if (version != preparationVersion || target != nextIndex() || items.getOrNull(target)?.mediaId != next.mediaId) return@launch
-                val nsUrl = if (url.startsWith("http") || url.startsWith("file://")) NSURL.URLWithString(url)
-                    else NSURL.fileURLWithPath(url)
-                val item = AVPlayerItem(asset = AVURLAsset(requireNotNull(nsUrl), null))
+                val nsUrl = requireNotNull(playbackUrl(url))
+                val item = AVPlayerItem(asset = AVURLAsset(nsUrl, null))
                 val standby = AVPlayer().apply {
                     automaticallyWaitsToMinimizeStalling = true
                     preventsDisplaySleepDuringVideoPlayback = false

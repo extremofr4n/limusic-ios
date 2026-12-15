@@ -116,7 +116,7 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
     fun enqueue(id: String, url: String, expected: Long, wifiOnly: Boolean) = state {
         if (tasks.containsKey(id) || IosOfflineStore.pathFor(id) != null) return@state
         val request = NSMutableURLRequest.requestWithURL(requireNotNull(NSURL.URLWithString(url)))
-        request.allowsCellularAccess = !wifiOnly
+        request.setAllowsCellularAccess(!wifiOnly)
         val task = session.downloadTaskWithRequest(request)
         task.taskDescription = id
         try { IosOfflineStore.pending(id, task.taskIdentifier.toLong(), expected) }

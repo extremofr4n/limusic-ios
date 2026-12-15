@@ -22,7 +22,7 @@ private fun japaneseReading(line: String): String? = memScoped {
         try {
             val tokenizer = CFStringTokenizerCreate(
                 null, text, CFRangeMake(0, CFStringGetLength(text)),
-                kCFStringTokenizerUnitWord.toULong(), locale,
+                kCFStringTokenizerUnitWord or kCFStringTokenizerAttributeLatinTranscription, locale,
             ) ?: return@memScoped null
             try {
                 val result = JapaneseWordJoiner()
@@ -50,7 +50,7 @@ private fun japaneseReading(line: String): String? = memScoped {
                             } else null
                         } finally { CFRelease(attribute) }
                     } else null
-                    result.append(gap, surface, reading ?: KanaRomanizer.romanize(surface))
+                    result.append(gap, surface, reading)
                     end = nextEnd
                 }
                 result.finish(line.substring(end)).takeIf { it.isNotBlank() }

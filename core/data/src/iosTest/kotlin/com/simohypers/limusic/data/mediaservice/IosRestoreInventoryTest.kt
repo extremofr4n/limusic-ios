@@ -43,7 +43,7 @@ class IosRestoreInventoryTest {
         val current = Saved("retry_song", 8, true)
         val retained = mutableListOf<RestorableTransfer>()
         restoreTransferInventory(listOf(old, current), owns = { _, task -> task == 8L }, retain = { retained += it })
-        assertEquals(listOf(current), retained)
+        assertEquals(listOf<RestorableTransfer>(current), retained)
         assertEquals(1, old.cancellations)
         assertEquals(0, current.cancellations)
     }

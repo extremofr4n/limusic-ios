@@ -7,8 +7,7 @@ import kotlin.test.*
 class JapaneseNativeReadingTest {
     private fun reading(text: String): String = assertNotNull(
         LyricsRomanizer.romanize(text, setOf(RomanizationLanguage.JAPANESE)),
-    ).replace("ō", "ou").replace("ū", "uu").replace("ā", "aa")
-        .replace("ī", "ii").replace("ē", "ee")
+    )
 
     @Test fun wordsAndParticles() {
         assertEquals("watashi wa toukyou e iku", reading("私は東京へ行く"))

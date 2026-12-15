@@ -125,7 +125,7 @@ internal class IosDownloadHandler(
                 // process exit must not lose requests accepted by the existing collection UI.
                 // This writes Room only: it never resolves streams or creates native transfers.
                 val pending = valid.filter { IosOfflineStore.pathFor(it.videoId) == null }
-                songs.queueOfflineDownloads(pending)
+                this@IosDownloadHandler.songs.queueOfflineDownloads(pending)
                 pending.forEach { deferredRequests[it.videoId] = it }
                 return@withContext invalid.map { it.videoId }
             }

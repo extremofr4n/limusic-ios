@@ -17,10 +17,11 @@ Tokenizer instances are local to each call; there is no shared mutable native to
 
 Token ranges use UTF-16 offsets, matching Kotlin substring. Original punctuation, Latin text,
 spaces, emoji and digits are preserved; Japanese tokens use system readings where available,
-with the shared kana converter as fallback. Unknown kanji are preserved rather than assigned
-invented readings. Native output may use macrons while Android's existing kana convention uses
-explicit long vowels (raamen/toukyou); these are documented spelling variants, not translated
-lyrics. Fixtures normalize macrons only and compare actual word spaces explicitly.
+with the shared kana converter as fallback. Unknown kanji retain their original text. The iOS
+renderer converts both precomposed and decomposed macrons to explicit long vowels
+(raamen/toukyou), uses the everyday reading for standalone 私, and joins the productive
+nama prefix to a contiguous katakana word. The native fixtures compare the exact display
+readings, including word spaces.
 
 Shared kana corrections implement Hepburn's t before chi in sokuon (matcha), and apostrophe
 separation after syllabic n before a vowel/y (shin'ya). Existing long vowels, settings, UI and
