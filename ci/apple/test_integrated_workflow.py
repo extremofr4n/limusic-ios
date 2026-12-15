@@ -61,7 +61,24 @@ elif tool == "xcrun":
             sys.exit(64)
         print((bundle / "fixture.json").read_text())
     elif args[:3] == ["simctl", "list", "devices"]:
-        print("{}")
+        trace = Path(os.environ["MOCK_TRACE"]).read_text()
+        first_attempt = trace.count("xcrun ['simctl', 'list', 'devices'") == 1
+        if (case == "discovery-timeout" and first_attempt) or case == "discovery-exhausted":
+            print('{"devices":', end="")
+            print("simctl exceeded 120s", file=sys.stderr)
+            sys.exit(124)
+        if case == "discovery-initializing" and first_attempt:
+            print("CoreSimulatorService connection became invalid.", file=sys.stderr)
+            sys.exit(70)
+        if case == "discovery-permanent-error":
+            print("simctl: invalid option", file=sys.stderr)
+            sys.exit(64)
+        devices = [] if case == "discovery-no-runtime" else [
+            {"name": "iPhone fixture", "isAvailable": True, "udid": "fixture-device"},
+        ]
+        print(json.dumps({"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-26-0": devices}}))
+    elif args[:2] == ["simctl", "bootstatus"] and case == "boot-timeout":
+        sys.exit(124)
 elif tool == "xcodebuild":
     if "-list" in args:
         print(json.dumps({"project": {"schemes": ["AudioPreflight", "Limusic"]}}))
@@ -128,6 +145,12 @@ class IntegratedWorkflowTests(unittest.TestCase):
             ("full", "preflight-build-failure", False),
             ("full", "preflight-generation-failure", False),
             ("development", "pass", True),
+            ("development", "discovery-timeout", True),
+            ("development", "discovery-initializing", True),
+            ("development", "discovery-exhausted", False),
+            ("development", "discovery-permanent-error", False),
+            ("development", "discovery-no-runtime", False),
+            ("development", "boot-timeout", False),
             ("development", "preflight-build-failure", True),
             ("development", "preflight-generation-failure", True),
             ("development", "dependency-failure", False),
@@ -150,21 +173,21 @@ class IntegratedWorkflowTests(unittest.TestCase):
         (source / flag).parent.mkdir(parents=True)
         shutil.copyfile(ROOT / flag, source / flag)
         validation = source / 'ci/apple/validation.py'
-        # This fixture supplies boot discovery and the read-only conflict check.
+        # Only the read-only GitHub conflict check needs bypassing in fixtures.
         validation.rename(validation.with_name('real_validation.py'))
         validation.write_text(
             'from real_validation import kotlin_results, main\n'
             'import sys\n'
             'if __name__ == "__main__":\n'
-            '    if sys.argv[1] == "simulator": print("fixture-device")\n'
-            '    elif sys.argv[1] != "no-active": main()\n'
+            '    if sys.argv[1] != "no-active": main()\n'
         )
         tools = root / 'tools'
         tools.mkdir()
         stub = tools / 'stub'
         stub.write_text('#!/usr/bin/env python3\n' + MOCK)
         stub.chmod(0o755)
-        for command in ('uname', 'git', 'xcodebuild', 'xcodegen', 'xcrun', 'java', 'swiftc', 'ditto', 'lipo', 'system_profiler'):
+        for command in ('uname', 'git', 'xcodebuild', 'xcodegen', 'xcrun', 'java', 'swiftc', 'ditto', 'lipo',
+                        'system_profiler', 'sleep'):
             (tools / command).symlink_to(stub.name)
         (source / 'gradlew').symlink_to(stub)
         output = root / 'output'
@@ -180,6 +203,23 @@ class IntegratedWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode == 0, succeeds, result.stdout + result.stderr)
         logs = trace.read_text()
+        if case.startswith('discovery-'):
+            attempts = 2 if case in {'discovery-timeout', 'discovery-initializing', 'discovery-exhausted'} else 1
+            self.assertEqual(logs.count("xcrun ['simctl', 'list', 'devices'"), attempts)
+            self.assertEqual(logs.count("sleep ['5']"), attempts - 1)
+            self.assertIn('simulator-discovery-1.log (limit 120s)', result.stdout)
+            self.assertTrue((output / 'simulator-discovery-1.log').is_file())
+            self.assertEqual((output / 'simulator-discovery-2.log').exists(), attempts == 2)
+            if succeeds:
+                self.assertIn('simulator-boot.log (limit 900s)', result.stdout)
+                self.assertIn("xcrun ['simctl', 'bootstatus', 'fixture-device', '-b']", logs)
+            else:
+                self.assertNotIn("'bootstatus'", logs)
+                self.assertNotIn('gradlew', logs)
+        if case == 'boot-timeout':
+            self.assertIn('simulator-boot.log (limit 900s)', result.stdout)
+            self.assertEqual(logs.count("xcrun ['simctl', 'bootstatus'"), 1)
+            self.assertNotIn('gradlew', logs)
         if mode == 'full' and 'gradlew' in logs:
             self.assertLess(logs.index('AudioRenderingPreflightTests'), logs.index('gradlew'))
         if case == 'audio-hang':

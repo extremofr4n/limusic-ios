@@ -71,9 +71,38 @@ run_logged 60 "$output_dir/widget-foundation-compile.log" swiftc \
     iosApp/WidgetTests/WidgetSnapshotChecks.swift -o "$output_dir/widget-checks"
 run_logged 15 "$output_dir/widget-foundation.log" "$output_dir/widget-checks"
 
-"${bounded[@]}" 20 xcrun simctl list devices available --json > "$output_dir/simulators.json"
+discover_simulators() {
+    local attempt status log inventory
+    for attempt in 1 2; do
+        log="$output_dir/simulator-discovery-$attempt.log"
+        inventory="$output_dir/simulator-discovery-$attempt.tmp"
+        status=0
+        # stderr belongs in the attempt log, even when simctl also writes partial JSON.
+        # shellcheck disable=SC2016
+        run_logged 120 "$log" bash -c 'exec xcrun simctl list devices available --json > "$1"' \
+            _ "$inventory" || status=$?
+        if [ "$status" -eq 0 ]; then
+            mv "$inventory" "$output_dir/simulators.json"
+            return
+        fi
+
+        if [ "$attempt" -eq 1 ] && [ "$((workflow_deadline - SECONDS))" -gt 5 ] &&
+            { [ "$status" -eq 124 ] || grep -Eiq \
+                -e 'CoreSimulatorService connection (became invalid|invalidated|was interrupted|is invalid)' \
+                -e '(could not|failed to|unable to) connect to (the )?CoreSimulatorService' \
+                -e 'CoreSimulatorService.*(connection refused|not responding|timed out)' "$log"; }; then
+            printf 'Simulator discovery exited %s. Retrying once in 5s for CoreSimulator initialization.\n' "$status" >&2
+            sleep 5
+        else
+            printf 'Simulator discovery failed after %s attempt(s). See %s.\n' "$attempt" "$log" >&2
+            return "$status"
+        fi
+    done
+}
+
+discover_simulators
 simulator="$(python3 "$pipeline_dir/validation.py" simulator "$output_dir/simulators.json")"
-run_logged 300 "$output_dir/simulator-boot.log" xcrun simctl bootstatus "$simulator" -b
+run_logged 900 "$output_dir/simulator-boot.log" xcrun simctl bootstatus "$simulator" -b
 simulator_build=(xcodebuild -project iosApp/Limusic.xcodeproj -configuration Debug -jobs 2
     -destination "platform=iOS Simulator,id=$simulator"
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="")

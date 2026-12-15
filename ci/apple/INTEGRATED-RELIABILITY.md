@@ -77,8 +77,8 @@ this review. The branch retains the existing fixes and manual build policy.
 
 ## Timing and cache evidence
 
-The previous integrated step took 33m12s; the latest unverified step took
-41m08s, with 46m26s end-to-end. Its Gradle build reported 21m52s, and the
+The earlier integrated step took 33m12s. The unverified attempt at `4b59971b` took
+41m08s in validation and 46m26s end-to-end. Its Gradle build reported 21m52s, and the
 simulator app’s Gradle link phase took 3m17s. Gradle downloaded its wrapper
 and Kotlin/Native downloaded LLVM and libffi. The compiler reported overwriting
 a nonempty native bundle. The cache restore step took one second, which does not
@@ -93,12 +93,33 @@ the provider size limit visible. No cache-hit rate or saved minutes have been
 measured on the new workflow.
 [Codemagic caching documentation](https://docs.codemagic.io/knowledge-codemagic/caching/)
 
-If the runner prepares normally, an unavailable audio path should stop full
-validation in roughly 4–10 minutes including runner setup. Simulator boot is
-capped at five minutes, the standalone compile at 150 seconds, and its test at
-60 seconds. A cold development IPA attempt may still take about 45–65 minutes
-because it adds the unmeasured iPhone link and package steps. These are planning
-estimates from prior timings, not results from an executed build.
+The development run at `1c3e6f49` exited 124 after 48 seconds in the
+validation step. The reported failure was the 20-second deadline on the
+first `simctl list devices available --json`, before boot or compilation.
+The `4b59971b` archive timestamps place simulator inventory at 12:39:06 and the
+end of the 21m52s Gradle run at 13:11:28. The roughly 10m30s gap before
+Gradle's measured run includes simulator boot, the admission check and wrapper
+startup/download. It does not isolate boot time. The owner reported a previous
+boot taking more than eight minutes.
+[Failed discovery run](https://codemagic.io/app/6b20669e46c67fcdf4b9d9cd/build/6b21472750f74aa395776bf4)
+
+Discovery now has 120 seconds per attempt. A timeout or recognizable
+CoreSimulator service connection error allows one retry after five seconds,
+within the shared deadline. Other command failures and a valid inventory with
+no eligible simulator stop immediately. Attempt logs and timings are recorded
+separately. Boot has a 15-minute limit.
+
+The completed hosted Swift suites in the archive took roughly 9–30 seconds
+each, compared with their 90-second limit. The Kotlin run took roughly 22
+minutes against 45, and the simulator app build took roughly 4m20s overall
+against 40. The latter includes the 3m17s Gradle link phase. The old audio
+preflight hung in plain AVPlayer playback, so its 60-second run deadline still
+serves as a deliberate fail-fast gate in full validation. The standalone
+preflight compile limit (150 seconds) and iPhone build limit (40 minutes) have
+no successful stage timing in these artifacts. The 80-minute shared script
+budget and 90-minute Codemagic cap remain in place. A cold development IPA
+attempt may still take about 45–65 minutes, pending the unmeasured iPhone link
+and package steps.
 
 ## Remaining Apple checks
 
