@@ -36,6 +36,12 @@ object PortablePreferences {
         return backup.takeIf { it.version == 1 && it.values.isNotEmpty() && it.values.all { (key, value) -> accepts(key, value) } }
     }
 
+    fun storedValue(key: String, value: String): String {
+        if (key !in switches) return value
+        val plainBooleans = setOf("ios_player_haptics", "ios_artwork_gestures", "ios_offline_lyrics", "ios_automix", "ios_album_replay_gain")
+        return if (key in plainBooleans) value.lowercase() else value.uppercase()
+    }
+
     fun accepts(key: String, value: String): Boolean = when (key) {
         in switches -> value.lowercase() in setOf("true", "false")
         in integerRanges -> value.toIntOrNull()?.let { it in integerRanges.getValue(key) } == true

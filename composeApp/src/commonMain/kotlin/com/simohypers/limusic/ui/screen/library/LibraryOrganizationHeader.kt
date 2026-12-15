@@ -163,7 +163,8 @@ private fun SmartPlaylistEditor(viewModel: LibraryViewModel, lists: List<SmartPl
                             }) { Text("Remove") }
                         }
                         if (rule.type in setOf(SmartRuleType.ARTIST, SmartRuleType.ALBUM, SmartRuleType.MIN_PLAYS,
-                                SmartRuleType.MAX_SECONDS, SmartRuleType.ADDED_SINCE)) {
+                                SmartRuleType.MAX_SECONDS, SmartRuleType.ADDED_SINCE, SmartRuleType.PLAYED_WITHIN_DAYS,
+                                SmartRuleType.MIN_LISTENING_MINUTES)) {
                             val label = if (rule.type == SmartRuleType.ADDED_SINCE) "YYYY-MM-DD" else "Value"
                             OutlinedTextField(rule.value, { updateRule(rule.copy(value = it.take(120))) },
                                 label = { Text(label) }, singleLine = true)

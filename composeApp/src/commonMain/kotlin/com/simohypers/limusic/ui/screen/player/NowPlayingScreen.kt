@@ -2,6 +2,7 @@
 
 package com.simohypers.limusic.ui.screen.player
 
+import com.simohypers.limusic.expect.playControlHaptic
 import androidx.compose.animation.Animatable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -824,7 +825,10 @@ fun NowPlayingScreenContent(
             },
             onDismiss = onDismiss,
             onToolbarVisibilityChange = { shouldShowToolbar = it },
-            onMoveQueueItem = { from, to -> mediaPlayerHandler.moveInQueue(from, to) },
+            onMoveQueueItem = { from, to ->
+                if (artworkHaptics) playControlHaptic(selection = true)
+                mediaPlayerHandler.moveInQueue(from, to)
+            },
             onRemoveQueueItem = { index, videoId ->
                 mediaPlayerHandler.removeFromQueueIfStillThere(index, videoId)
             },

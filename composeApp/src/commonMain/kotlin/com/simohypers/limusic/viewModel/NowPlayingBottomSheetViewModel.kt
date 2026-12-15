@@ -1,5 +1,7 @@
 package com.simohypers.limusic.viewModel
 
+import com.simohypers.limusic.expect.PLAYER_HAPTICS_KEY
+import com.simohypers.limusic.expect.playControlHaptic
 import androidx.lifecycle.viewModelScope
 import com.simohypers.limusic.common.Config
 import com.simohypers.limusic.domain.data.entities.DownloadState
@@ -280,6 +282,9 @@ class NowPlayingBottomSheetViewModel(
                 }
 
                 is NowPlayingBottomSheetUIEvent.Download -> {
+                    if (dataStoreManager.getString(PLAYER_HAPTICS_KEY).first() != "false") {
+                        playControlHaptic(selection = true)
+                    }
                     // The handler writes the song's state as the download moves (or is removed).
                     if (songUIState.downloadState == DownloadState.STATE_NOT_DOWNLOADED) {
                         val id = songUIState.videoId

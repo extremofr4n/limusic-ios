@@ -1,5 +1,6 @@
 package com.simohypers.limusic.viewModel
 
+import com.simohypers.limusic.expect.playOutcomeHaptic
 import com.simohypers.limusic.common.OFFLINE_LYRICS_PREFERENCE
 import com.simohypers.limusic.domain.data.entities.TranslatedLyricsEntity
 import okio.ByteString.Companion.encodeUtf8
@@ -1010,6 +1011,7 @@ class SharedViewModel(
             downloadHandler.queue.map { it.failed to it.latestFailure }.distinctUntilChanged().collectLatest { (_, failure) ->
                 if (failure != null) {
                     delay(500) // Collapse a burst of failed playlist tracks into one message.
+                    if (playerHaptics.value) playOutcomeHaptic(success = false)
                     makeToast(getString(failure.messageResource))
                 }
             }
@@ -1164,7 +1166,7 @@ class SharedViewModel(
             if (playerHaptics.value) {
                 when (uiEvent) {
                     UIEvent.PlayPause, UIEvent.ToggleLike -> playControlHaptic(selection = false)
-                    UIEvent.Next, UIEvent.Previous, UIEvent.SkipToPrevious -> playControlHaptic(selection = true)
+                    UIEvent.Next, UIEvent.Previous, UIEvent.SkipToPrevious, is UIEvent.UpdateProgress -> playControlHaptic(selection = true)
                     else -> Unit
                 }
             }
@@ -1385,6 +1387,7 @@ class SharedViewModel(
                 } else {
                     LocalPlaylistEntity(id = localPlaylistRepository.createLocalPlaylist(title), title = title)
                 }
+            if (playerHaptics.value) playOutcomeHaptic(success = created != null)
             if (created == null) makeToast(getString(Res.string.youtube_write_failed))
             onCreated(created)
         }

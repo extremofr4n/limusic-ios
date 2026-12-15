@@ -143,7 +143,7 @@ internal class DataStoreManagerImpl(
                 when (key) {
                     in PortablePreferences.integerRanges -> preferences[intPreferencesKey(key)] = value.toInt()
                     in PortablePreferences.floatRanges -> preferences[floatPreferencesKey(key)] = value.toFloat()
-                    else -> preferences[stringPreferencesKey(key)] = value
+                    else -> preferences[stringPreferencesKey(key)] = PortablePreferences.storedValue(key, value)
                 }
             }
         }

@@ -1,5 +1,9 @@
 package com.simohypers.limusic.viewModel
 
+import com.simohypers.limusic.domain.library.SmartListeningHistory
+import com.simohypers.limusic.domain.library.SmartRuleType
+import com.simohypers.limusic.domain.library.SmartSort
+import kotlin.time.Clock
 import com.simohypers.limusic.domain.library.LibraryOrganization
 import com.simohypers.limusic.domain.library.PlaylistFolder
 import com.simohypers.limusic.domain.library.SmartPlaylist
@@ -441,7 +445,16 @@ class LibraryViewModel(
     }
 
     suspend fun previewSmartPlaylist(list: SmartPlaylist) = withContext(Dispatchers.Default) {
-        list.evaluate(songRepository.getAllSongs(10_000).first()).map { it.toTrack() }
+        val candidates = songRepository.getAllSongs(10_000).first()
+        val totals = if (list.sort == SmartSort.LISTENING_TIME || list.rules.any { it.type == SmartRuleType.MIN_LISTENING_MINUTES })
+            songRepository.getSongPlaysSince(0).associate { it.videoId to it.secs }
+        else emptyMap()
+        val now = Clock.System.now().epochSeconds
+        val recent = list.rules.filter { it.type == SmartRuleType.PLAYED_WITHIN_DAYS }.mapNotNull { it.value.toIntOrNull() }
+            .filter { it in 1..3660 }.distinct().associateWith { days ->
+                songRepository.getSongPlaysSince(now - days * 86_400L, now).mapTo(mutableSetOf()) { it.videoId }
+            }
+        list.evaluate(candidates, SmartListeningHistory(totals, recent)).map { it.toTrack() }
     }
 
     fun playSmartPlaylist(list: SmartPlaylist) {

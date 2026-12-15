@@ -65,6 +65,9 @@ class PhaseThreeLibraryTest {
         val playlist = SmartPlaylist(1, "My list", rules)
         assertEquals(listOf(both), playlist.evaluate(listOf(liked, offline, both, both)))
         assertEquals(3, playlist.copy(matchAny = true).evaluate(listOf(liked, offline, both, both)).size)
+        val historyRules = listOf(SmartRule(SmartRuleType.MIN_LISTENING_MINUTES, "2"), SmartRule(SmartRuleType.PLAYED_WITHIN_DAYS, "7"))
+        val history = SmartListeningHistory(mapOf(both.videoId to 120, liked.videoId to 500), mapOf(7 to setOf(both.videoId)))
+        assertEquals(listOf(both), playlist.copy(rules = historyRules).evaluate(listOf(liked, both), history))
     }
 
     @Test

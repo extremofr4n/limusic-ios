@@ -1,5 +1,8 @@
 package com.simohypers.limusic.nowplaying
 
+import com.simohypers.limusic.domain.manager.DataStoreManager
+import com.simohypers.limusic.domain.mediaservice.SAVED_QUEUES_KEY
+import com.simohypers.limusic.domain.mediaservice.readSavedQueues
 import com.simohypers.limusic.common.Config
 import com.simohypers.limusic.domain.data.entities.SongEntity
 import com.simohypers.limusic.domain.data.model.browse.album.Track
@@ -92,6 +95,18 @@ suspend fun playExternalLibraryItem(identifier: String): Boolean = withContext(D
         shuffle = kind == "favorites",
     ))
     handler.loadMediaItem(first, Config.PLAYLIST_CLICK, if (kind == "favorites") null else 0)
+    true
+}
+
+suspend fun playExternalSavedQueue(name: String): Boolean = withContext(Dispatchers.Main) {
+    if (name.isBlank()) return@withContext false
+    val koin = KoinPlatform.getKoin()
+    val handler = koin.get<MediaPlayerHandler>()
+    val settings = koin.get<DataStoreManager>()
+    val queue = readSavedQueues(settings.getString(SAVED_QUEUES_KEY).first())
+        .singleOrNull { it.name.equals(name.trim(), ignoreCase = true) } ?: return@withContext false
+    if (!handler.restoreNamedQueue(queue)) return@withContext false
+    handler.player.playWhenReady = true
     true
 }
 

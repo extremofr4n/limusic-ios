@@ -11,16 +11,16 @@ The Phase 3 iOS candidate is version 0.3.0, build 4, minimum iOS 16.
 
 | # | Feature | Implementation and remaining acceptance |
 |---|---|---|
-| 1 | Siri and Shortcuts | Discoverable transport, resume, current track, shuffle favorites, library search and playback via local song, artist, album and playlist entities. Resume can use the existing saved playback queue. Actions that require playback bring the app forward. Verify cold launch, entity disambiguation, Siri discovery and media playback; arbitrary remote catalogue queries are outside these library intents. |
+| 1 | Siri and Shortcuts | Discoverable transport, resume, current track, shuffle favorites, library search and playback via local song, artist, album and playlist entities. Resume can use the existing saved playback queue. A separate action can start a named saved queue. Actions that require playback bring the app forward. Verify cold launch, entity disambiguation, Siri discovery and media playback; arbitrary remote catalogue queries are outside these library intents. |
 | 2 | Lock Screen widgets | Circular, rectangular and inline layouts reuse the existing App Group, publisher and expiration policy. Rectangular shows progress; circular and rectangular expose play/pause on iOS 17 and later. iOS 16 uses display and deep links. Verify system privacy redaction and stale snapshot behavior. |
-| 3 | Enhanced haptics | An iOS switch controls rate-limited UIKit feedback for transport, skip and favorite commands and for supported artwork long-press surfaces. Android retains its existing touch feedback. Download, reorder and general success/error haptics are still open. |
+| 3 | Enhanced haptics | An iOS switch controls rate-limited UIKit feedback for transport, skips, favorites, seek commits, queue reordering, download actions and supported artwork long presses. Playlist creation and terminal download failures receive outcome feedback. Android retains its existing touch feedback. |
 | 4 | CarPlay | Isolated template and scene source for favorites, history, playlists, albums, artists, downloads, search and system Now Playing. Apple approval, Apple SDK type-checking, provisioning and car tests remain required. |
 | 5 | AutoMix | Optional two-deck overlap based on measured quiet boundaries and integrated loudness of verified downloads. It preserves the configured transition fallback and suppresses adaptive overlaps for continuous albums. Tempo, beat grids and beat alignment are still open. |
 | 6 | Full loudness normalization | Measured integrated loudness uses BS.1770 K-weighting, overlapping blocks and two-stage gating on verified local mono/stereo files. Supports recognized track ReplayGain and optional album ReplayGain tags. Measurements bind to the offline receipt. The gain path attenuates only and uses sample peak headroom. True-peak limiting, amplification and album analysis from PCM are still open. |
 | 7 | Audio quality controls | Independent iOS cellular streaming preference can inherit the normal streaming preference. Download quality remains independent. AVPlayer refreshes incompatible standby resolution and qualifies URL reuse by rendition when a separate cellular preference is set. Automatic-cache quality depends on item 8; a direct replace-download workflow and explicit automatic/highest selectors are still open. |
 | 8 | Smart audio caching | Persistent automatic caching is pending. The current provider integration does not expose a reliable eligibility signal for unattended retention. Existing player preparation and the explicit, integrity-checked download store remain the available local media paths. |
 | 9 | Playlist folders | Local creation, rename, delete, reorder, and exclusive membership across local and saved YouTube playlists. Deleted folders leave playlists intact. Flat folders use versioned preferences; nested folders are still open. |
-| 10 | Custom smart playlists | Local AND/OR evaluation, favorites, artist, album, play count, never played, download status, duration and date rules, sorting, limits, previews, editing and deletion. Re-evaluates on demand against up to 10,000 local rows. Genre, release year, listening-time rules and live refresh are still open. |
+| 10 | Custom smart playlists | Local AND/OR evaluation, favorites, artist, album, play count, listening time, recently played, never played, download status, duration and date rules, sorting, limits, previews, editing and deletion. Re-evaluates on demand against up to 10,000 local rows. Genre, release year and live refresh are still open. |
 | 11 | Playlist export | iOS share sheet exports UTF-8 JSON, CSV and M3U8 for individual local or YouTube playlists. JSON matches the existing importer and preserves order and repeated entries. CSV and M3U8 use public watch URLs. Batch export and CSV/M3U8 import are still open. |
 | 12 | Advanced queue management | Named saved queues add storage, paused restoration at the saved position, repeat and shuffle preservation, deletion and conversion to a playlist. Existing drag editing and next/later actions remain. A dedicated move-to-bottom or clear-all-upcoming action is still open. |
 | 13 | Yearly recap | Calendar-year aggregation with history selection, swipeable cards, listening time, song/artist/album leaders, busiest month, longest day and active hour. Uses the existing shareable image sheet. Genre inference is excluded until reliable metadata exists. |
@@ -37,6 +37,19 @@ Settings → Integrations always shows Last.fm. A build without both credentials
 git-ignored `local.properties` for local builds. Complete the browser approval from
 Settings on the candidate and check Now Playing and a completed scrobble. No Last.fm
 credential values belong in this repository or its logs.
+
+## Local verification
+
+Linux Kotlin/Native compiled the changed production and test modules for iOS ARM64 and
+iOS simulator ARM64. The library manifests identify the corresponding native targets.
+Local regression runs passed 213 Kotlin host tests, 7 portable DSP tests, both C address
+and undefined-behavior sanitizer runs, and 48 workflow fixtures. Static checks covered
+Swift syntax, project and workflow YAML, property lists, entitlements, the CarPlay
+generator and shell scripts.
+The wider Android data, Compose, and scraper tests hit HTTP 403 while downloading
+`PipePipeExtractor:f8982ca9e7` and `BravePipeExtractor:0fcaf19ecc` from JitPack
+and JogAmp. Apple SDK type-checking, linking, IPA packaging, simulator rendering and
+the iPhone checklist remain outstanding.
 
 ## Apple build and CarPlay
 

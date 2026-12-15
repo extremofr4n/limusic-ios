@@ -170,3 +170,19 @@ struct SearchLibraryShortcutIntent: AppIntent {
         .result(value: try await LibraryChoiceQuery().entities(matching: query))
     }
 }
+
+struct PlayNamedSavedQueueIntent: AppIntent {
+    static let title: LocalizedStringResource = "Play a saved queue"
+    static let openAppWhenRun = true
+
+    @Parameter(title: "Queue name") var name: String
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        try prepareNativeLibrary()
+        guard try await ExternalLibraryKt.playExternalSavedQueue(name: name) else {
+            throw PlaybackShortcutError.noSession
+        }
+        return .result()
+    }
+}
