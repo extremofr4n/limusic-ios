@@ -69,7 +69,7 @@ private fun japaneseReading(line: String): String? =
                         null,
                         text,
                         CFRangeMake(0, CFStringGetLength(text)),
-                        kCFStringTokenizerUnitWord.toULong(),
+                        kCFStringTokenizerUnitWord.toULong() or kCFStringTokenizerAttributeLatinTranscription,
                         locale,
                     ) ?: return@memScoped null
                 try {
@@ -117,7 +117,7 @@ private fun japaneseReading(line: String): String? =
                             } else {
                                 null
                             }
-                        result.append(gap, surface, reading ?: KanaRomanizer.romanize(surface))
+                        result.append(gap, surface, reading)
                         end = nextEnd
                     }
                     result.finish(line.substring(end)).takeIf { it.isNotBlank() && it != line }

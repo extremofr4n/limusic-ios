@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
+import androidx.compose.ui.graphics.colorspace.connect
 import androidx.compose.ui.viewinterop.UIKitInteropInteractionMode
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitView
@@ -56,13 +57,13 @@ internal fun createAudioRoutePicker(tint: Color): AVRoutePickerView =
     }
 
 internal fun Color.routePickerColor(): UIColor {
-    // UIColor's RGB initializer reads sRGB components, including for cover-derived colours.
-    val srgb = convert(ColorSpaces.Srgb)
+    // Bridge directly to UIColor so converted sRGB and Display P3 alpha retain their precision.
+    val rgb = colorSpace.connect(ColorSpaces.Srgb).transform(red, green, blue)
     return UIColor(
-        red = srgb.red.toDouble(),
-        green = srgb.green.toDouble(),
-        blue = srgb.blue.toDouble(),
-        alpha = srgb.alpha.toDouble(),
+        red = rgb[0].toDouble(),
+        green = rgb[1].toDouble(),
+        blue = rgb[2].toDouble(),
+        alpha = alpha.toDouble(),
     )
 }
 
