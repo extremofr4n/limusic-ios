@@ -222,28 +222,28 @@ internal class DataStoreManagerImpl(
         settingsDataStore.data.map { (it[IOS_LOUDNESS_OFFSET] ?: 0).coerceIn(-12, 0) }
 
     override suspend fun setIosLoudnessTargetOffset(value: Int) {
-        settingsDataStore.edit { it[IOS_LOUDNESS_OFFSET] = value.coerceIn(-12, 0) }
+        withContext(Dispatchers.IO) { settingsDataStore.edit { it[IOS_LOUDNESS_OFFSET] = value.coerceIn(-12, 0) } }
     }
 
     override val iosLyricsTranslation: Flow<String> =
         settingsDataStore.data.map { it[IOS_LYRICS_TRANSLATION].orEmpty() }
 
     override suspend fun setIosLyricsTranslation(languageTag: String) {
-        settingsDataStore.edit { it[IOS_LYRICS_TRANSLATION] = languageTag }
+        withContext(Dispatchers.IO) { settingsDataStore.edit { it[IOS_LYRICS_TRANSLATION] = languageTag } }
     }
 
     override val iosLiveActivity: Flow<Boolean> =
         settingsDataStore.data.map { it[IOS_LIVE_ACTIVITY] == TRUE }
 
     override suspend fun setIosLiveActivity(enabled: Boolean) {
-        settingsDataStore.edit { it[IOS_LIVE_ACTIVITY] = if (enabled) TRUE else FALSE }
+        withContext(Dispatchers.IO) { settingsDataStore.edit { it[IOS_LIVE_ACTIVITY] = if (enabled) TRUE else FALSE } }
     }
 
     override val iosContinuousPlayback: Flow<Boolean> =
         settingsDataStore.data.map { it[IOS_CONTINUOUS_PLAYBACK] != FALSE }
 
     override suspend fun setIosContinuousPlayback(enabled: Boolean) {
-        settingsDataStore.edit { it[IOS_CONTINUOUS_PLAYBACK] = if (enabled) TRUE else FALSE }
+        withContext(Dispatchers.IO) { settingsDataStore.edit { it[IOS_CONTINUOUS_PLAYBACK] = if (enabled) TRUE else FALSE } }
     }
 
     override val skipSilent: Flow<String> =

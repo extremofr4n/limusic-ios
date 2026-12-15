@@ -28,8 +28,8 @@ enum NativeAudioDiagnostics {
 
 final class NativePlayerProbeHandle {
     private let probe: NativePlayerProbe
-    init(crossfade: Bool = true) {
-        probe = NativeAudioEffectsKt.createNativePlayerProbe(crossfade: crossfade)
+    init(crossfade: Bool = true, nativeQueue: Bool = false) {
+        probe = NativeAudioEffectsKt.createNativePlayerProbe(crossfade: crossfade, nativeQueue: nativeQueue)
     }
     var position: Int64 { probe.position }
     var nextPosition: Int64 { probe.nextPosition }
@@ -39,6 +39,7 @@ final class NativePlayerProbeHandle {
     var error: String? { probe.error }
     var activeItem: AVPlayerItem? { probe.activeItem }
     var standbyItem: AVPlayerItem? { probe.standbyItem }
+    var standbyUsesNativeQueue: Bool { probe.standbyUsesNativeQueue }
     var standbyReady: Bool { probe.standbyReady }
     var activeFrames: UInt64 { probe.activeItem.map { LiAudioEqualizer.processedFrames(for: $0) } ?? 0 }
     var incomingFrames: UInt64 { probe.standbyItem.map { LiAudioEqualizer.processedFrames(for: $0) } ?? 0 }

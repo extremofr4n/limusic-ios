@@ -47,10 +47,11 @@ import UIKit
                         if #available(iOS 16.2, *) {
                             _ = try Activity<PlaybackActivityAttributes>.request(
                                 attributes: PlaybackActivityAttributes(),
-                                content: ActivityContent(state: state, staleDate: .now.addingTimeInterval(3600)))
+                                content: ActivityContent(state: state, staleDate: .now.addingTimeInterval(3600)),
+                                pushType: nil)
                         } else {
                             _ = try Activity<PlaybackActivityAttributes>.request(
-                                attributes: PlaybackActivityAttributes(), contentState: state)
+                                attributes: PlaybackActivityAttributes(), contentState: state, pushType: nil)
                         }
                         lastSent = state
                     } catch {

@@ -55,7 +55,10 @@ import platform.AVFAudio.AVAudioSessionCategoryPlayback
 import platform.AVFAudio.AVAudioSessionInterruptionNotification
 import platform.AVFAudio.AVAudioSessionRouteChangeNotification
 import platform.AVFAudio.setActive
-import platform.AVFoundation.AVPlayer
+import platform.AVFoundation.AVQueuePlayer
+import platform.AVFoundation.AVPlayerActionAtItemEndAdvance
+import platform.AVFoundation.AVPlayerActionAtItemEndPause
+import platform.AVFoundation.actionAtItemEnd
 import platform.AVFoundation.AVPlayerItem
 import platform.AVFoundation.AVPlayerItemDidPlayToEndTimeNotification
 import platform.AVFoundation.AVPlayerItemFailedToPlayToEndTimeErrorKey
@@ -185,8 +188,10 @@ internal class AvPlayerMediaPlayer(
     fadeEnabledChanges: Flow<String> = dataStoreManager.crossfadeEnabled,
     fadeDurationChanges: Flow<Int> = dataStoreManager.crossfadeDuration,
     skipAlbumChanges: Flow<String> = dataStoreManager.crossfadeSkipAlbum,
+    continuousPlaybackChanges: Flow<Boolean> = dataStoreManager.iosContinuousPlayback,
 ) : MediaPlayerInterface {
-    private fun makePlayer() = AVPlayer().apply {
+    private fun makePlayer() = AVQueuePlayer().apply {
+        actionAtItemEnd = AVPlayerActionAtItemEndPause
         automaticallyWaitsToMinimizeStalling = true
         preventsDisplaySleepDuringVideoPlayback = false
     }
@@ -194,7 +199,7 @@ internal class AvPlayerMediaPlayer(
     private data class QueueSlot(val index: Int, val mediaId: String, val uri: String?)
     private class Deck(
         val slot: QueueSlot,
-        val player: AVPlayer,
+        private val standbyPlayer: Lazy<AVQueuePlayer>,
         val item: AVPlayerItem,
         val resolved: ResolvedStream,
         val lease: String?,
@@ -203,6 +208,10 @@ internal class AvPlayerMediaPlayer(
         var effectsReady = false
         var prerolled = false
         var prerollCompleted = false
+        var nativeQueue: AVQueuePlayer? = null
+
+        val player: AVQueuePlayer get() = standbyPlayer.value
+        val hasStandbyPlayer: Boolean get() = standbyPlayer.isInitialized()
 
         val buffered: Boolean
             get() = prerolled || resolved.offlineId != null || item.playbackLikelyToKeepUp
@@ -309,16 +318,16 @@ internal class AvPlayerMediaPlayer(
         for (name in listOf(AVAudioSessionRouteChangeNotification, AVAudioSessionInterruptionNotification)) {
             sessionObservers += NSNotificationCenter.defaultCenter.addObserverForName(
                 name, session, NSOperationQueue.mainQueue,
-            ) { invalidateWarmup() }
+            ) { changeBoundaryPolicy() }
         }
         scope.launch {
-            IosOfflineStore.playbackRevision.drop(1).collect { invalidateWarmup() }
+            IosOfflineStore.playbackRevision.drop(1).collect { changeBoundaryPolicy() }
         }
         scope.launch {
             combine(dataStoreManager.quality, dataStoreManager.videoQuality, dataStoreManager.cookie) { audio, video, cookie ->
                 Triple(audio, video, cookie)
             }
-                .drop(1).collect { invalidateWarmup() }
+                .drop(1).collect { changeBoundaryPolicy() }
         }
         // AVPlayer's time observer stops firing when the time stops moving: exactly the state
         // the stall detector is looking for. Keep a timer that does not depend on playback.
@@ -329,11 +338,33 @@ internal class AvPlayerMediaPlayer(
                     tick()
                 }
             }
-        scope.launch { fadeEnabledChanges.collect { fadeEnabled = it == DataStoreManager.TRUE; updateFadePolicy() } }
+        scope.launch {
+            fadeEnabledChanges.collect {
+                val changed = fadeEnabled != (it == DataStoreManager.TRUE)
+                fadeEnabled = it == DataStoreManager.TRUE
+                if (changed) changeBoundaryPolicy()
+            }
+        }
         scope.launch { fadeDurationChanges.collect { requestedFadeMs = it; updateFadePolicy() } }
         scope.launch { skipAlbumChanges.collect { skipAlbumFade = it == DataStoreManager.TRUE; updateFadePolicy() } }
-        scope.launch { dataStoreManager.iosContinuousPlayback.collect { continuousPlayback = it } }
-        scope.launch { dataStoreManager.normalizeVolume.collect { normalizeLoudness = it == DataStoreManager.TRUE; applyVolume() } }
+        scope.launch {
+            continuousPlaybackChanges.collect {
+                if (continuousPlayback != it) {
+                    continuousPlayback = it
+                    changeBoundaryPolicy()
+                }
+            }
+        }
+        scope.launch {
+            dataStoreManager.normalizeVolume.collect {
+                val desired = it == DataStoreManager.TRUE
+                if (normalizeLoudness != desired) {
+                    normalizeLoudness = desired
+                    changeBoundaryPolicy()
+                    applyVolume()
+                }
+            }
+        }
         scope.launch { dataStoreManager.iosLoudnessTargetOffset.collect { loudnessTargetOffset = it; applyVolume() } }
         IosPlayback.player = player
     }
@@ -341,6 +372,7 @@ internal class AvPlayerMediaPlayer(
     // ---------------------------------------------------------------- playback control
 
     override fun play() {
+        syncNativeBoundary()
         _playWhenReady = true
         stopped = false
         recoveryAttempts = 0
@@ -363,6 +395,7 @@ internal class AvPlayerMediaPlayer(
     }
 
     override fun pause() {
+        syncNativeBoundary()
         _playWhenReady = false
         clearStartupMeasurement()
         Logger.i("AvPlayer", "pause at ${currentPosition}ms")
@@ -392,6 +425,7 @@ internal class AvPlayerMediaPlayer(
     }
 
     override fun seekTo(positionMs: Long) {
+        syncNativeBoundary()
         if (fadeJob != null) invalidateWarmup()
         // A seek is deliberate progress, not a stall: restart the watchdog window from here.
         // Never land past the catalog end, even if the caller used the item's inflated length.
@@ -422,6 +456,7 @@ internal class AvPlayerMediaPlayer(
         mediaItemIndex: Int,
         positionMs: Long,
     ) {
+        if (syncNativeBoundary() && mediaItemIndex == index && positionMs == 0L) return
         if (mediaItemIndex !in items.indices) return
         load(mediaItemIndex, positionMs, _playWhenReady, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_SEEK)
     }
@@ -431,12 +466,14 @@ internal class AvPlayerMediaPlayer(
     override fun seekForward() = seekTo(currentPosition + SEEK_STEP_MS)
 
     override fun seekToNext() {
+        syncNativeBoundary()
         if (hasNextMediaItem()) {
             load((index + 1) % items.size, 0L, _playWhenReady, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO)
         }
     }
 
     override fun seekToPrevious() {
+        syncNativeBoundary()
         if (currentPosition > PREV_REWIND_MS) {
             seekTo(0L)
         } else {
@@ -445,6 +482,7 @@ internal class AvPlayerMediaPlayer(
     }
 
     override fun seekToPreviousMediaItem() {
+        syncNativeBoundary()
         if (hasPreviousMediaItem()) {
             load((index - 1 + items.size) % items.size, 0L, _playWhenReady, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO)
         }
@@ -455,6 +493,7 @@ internal class AvPlayerMediaPlayer(
     // ---------------------------------------------------------------- queue
 
     override fun setMediaItem(mediaItem: GenericMediaItem) {
+        syncNativeBoundary()
         items = listOf(mediaItem)
         index = -1
         notifyTimeline()
@@ -462,6 +501,7 @@ internal class AvPlayerMediaPlayer(
     }
 
     override fun addMediaItem(mediaItem: GenericMediaItem) {
+        syncNativeBoundary()
         items = items + mediaItem
         notifyTimeline()
     }
@@ -470,6 +510,7 @@ internal class AvPlayerMediaPlayer(
         index: Int,
         mediaItem: GenericMediaItem,
     ) {
+        syncNativeBoundary()
         val at = index.coerceIn(0, items.size)
         items = items.toMutableList().apply { add(at, mediaItem) }
         if (at <= this.index) this.index++
@@ -477,6 +518,7 @@ internal class AvPlayerMediaPlayer(
     }
 
     override fun removeMediaItem(index: Int) {
+        syncNativeBoundary()
         if (index !in items.indices) return
         val wasCurrent = index == this.index
         items = items.toMutableList().apply { removeAt(index) }
@@ -494,6 +536,7 @@ internal class AvPlayerMediaPlayer(
         fromIndex: Int,
         toIndex: Int,
     ) {
+        syncNativeBoundary()
         if (fromIndex !in items.indices || toIndex !in items.indices) return
         val list = items.toMutableList()
         val moved = list.removeAt(fromIndex)
@@ -533,6 +576,7 @@ internal class AvPlayerMediaPlayer(
         reload: Boolean,
         playWhenReady: Boolean?,
     ) {
+        syncNativeBoundary()
         val target = currentIndex.coerceIn(0, items.lastIndex.coerceAtLeast(0))
         val selected = items.getOrNull(target)
         val same = !reload && selected != null &&
@@ -559,6 +603,7 @@ internal class AvPlayerMediaPlayer(
         index: Int,
         mediaItem: GenericMediaItem,
     ) {
+        syncNativeBoundary()
         if (index !in items.indices) return
         items = items.toMutableList().apply { this[index] = mediaItem }
         if (index == this.index) {
@@ -629,6 +674,7 @@ internal class AvPlayerMediaPlayer(
     override var repeatMode: Int = PlayerConstants.REPEAT_MODE_OFF
         set(value) {
             if (field == value) return
+            syncNativeBoundary()
             field = value
             invalidateWarmup()
             listeners.toList().forEach { it.onRepeatModeChanged(value) }
@@ -644,7 +690,8 @@ internal class AvPlayerMediaPlayer(
     override var playbackParameters: GenericPlaybackParameters
         get() = _playbackParameters
         set(value) {
-            if (value.speed != _playbackParameters.speed && fadeJob == null) invalidateWarmup()
+            syncNativeBoundary()
+            if (value.speed != _playbackParameters.speed && fadeJob == null && prepared?.nativeQueue == null) invalidateWarmup()
             _playbackParameters = value
             applyRate()
             if (fadeJob != null && _playWhenReady) prepared?.player?.rate = value.speed.coerceIn(0.25f, 4f)
@@ -685,6 +732,7 @@ internal class AvPlayerMediaPlayer(
         bandsDb: List<Float>,
         preampDb: Float,
     ) {
+        syncNativeBoundary()
         invalidateWarmup()
         IosEqualizer.settings(bandsDb, preampDb)
         // The handler emits the stored curve at startup and on every change, including while a
@@ -740,6 +788,21 @@ internal class AvPlayerMediaPlayer(
         val item = items.getOrNull(newIndex) ?: return
         val generation = ++selectionGeneration
         val slot = queueSlot(newIndex)
+        val native = prepared?.takeIf { it.nativeQueue === player && it.slot == slot }
+        if (positionMs == 0L && native != null && native.effectsReady &&
+            native.item.status != AVPlayerItemStatusFailed && freshEnough(native.resolved) &&
+            native.offlineRevision == IosOfflineStore.playbackRevision.value
+        ) {
+            _playWhenReady = play
+            startupMark = if (play) TimeSource.Monotonic.markNow() else null
+            logPlaybackStage("native_queue_next", "slot=$newIndex")
+            if (!play) player.pause()
+            player.advanceToNextItem()
+            if (syncNativeBoundary(reason)) {
+                if (play && !isPlaying) startOutput(preparedItem = true)
+                return
+            }
+        }
         if (positionMs == 0L && play && fadeJob != null) {
             val deck = prepared
             if (deck != null && deck.slot == slot && deck.effectsReady && deckPosition(deck) > 0L) {
@@ -748,7 +811,7 @@ internal class AvPlayerMediaPlayer(
             }
         }
         val readyDeck = prepared?.takeIf {
-            fadeJob == null && positionMs == 0L && it.slot == slot && validDeck(it) &&
+            it.nativeQueue == null && fadeJob == null && positionMs == 0L && it.slot == slot && validDeck(it) &&
                 (it.buffered || (naturalBoundary && continuousPlayback)) &&
                 (!naturalBoundary || continuousPlayback || fadeEnabled)
         }
@@ -896,11 +959,10 @@ internal class AvPlayerMediaPlayer(
                 audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain
                 preferredForwardBufferDuration = 1.0
             }
-            val standby = makePlayer().apply { volume = 0f }
+            val standby = lazy { makePlayer().apply { volume = 0f } }
             val deck = Deck(slot, standby, item, stream, lease, revision)
             prepared = deck
             lease = null
-            standby.replaceCurrentItemWithPlayerItem(item)
             val started = TimeSource.Monotonic.markNow()
             logPlaybackStage("standby_item", "slot=${slot.index} local=${deck.lease != null}")
             IosEqualizer.applyTo(item) { error ->
@@ -909,9 +971,21 @@ internal class AvPlayerMediaPlayer(
                     if (error == null) {
                         deck.effectsReady = true
                         logPlaybackStage("standby_eq_ready", "slot=${slot.index} elapsed_ms=${started.elapsedNow().inWholeMilliseconds}")
-                        updateFadePolicy()
-                    }
-                    else {
+                        val active = playerItem
+                        if (canUseNativeQueue() && active != null && player.currentItem === active &&
+                            player.canInsertItem(item, afterItem = active)
+                        ) {
+                            // Schedule on AVFoundation's queue without ever attaching this item to a
+                            // second player. The app queue still owns the single logical advancement.
+                            deck.nativeQueue = player
+                            player.insertItem(item, afterItem = active)
+                            player.actionAtItemEnd = AVPlayerActionAtItemEndAdvance
+                            logPlaybackStage("native_gapless_queued", "slot=${slot.index}")
+                        } else {
+                            deck.player.replaceCurrentItemWithPlayerItem(item)
+                            updateFadePolicy()
+                        }
+                    } else {
                         invalidateWarmup()
                         blockedWarmSlot = slot
                     }
@@ -919,10 +993,11 @@ internal class AvPlayerMediaPlayer(
             }
 
             while (prepared === deck && started.elapsedNow().inWholeMilliseconds < PRELOAD_TIMEOUT_MS) {
+                if (deck.nativeQueue != null) return
                 if (item.status == AVPlayerItemStatusFailed) break
-                if (validDeck(deck) && standby.status == AVPlayerStatusReadyToPlay) {
+                if (validDeck(deck) && deck.player.status == AVPlayerStatusReadyToPlay) {
                     val speed = _playbackParameters.speed.coerceIn(0.25f, 4f)
-                    standby.prerollAtRate(speed) { ok ->
+                    deck.player.prerollAtRate(speed) { ok ->
                         scope.launch {
                             if (prepared === deck) {
                                 deck.prerolled = ok
@@ -937,7 +1012,7 @@ internal class AvPlayerMediaPlayer(
                         delay(50)
                     }
                     if (prepared !== deck) return
-                    standby.cancelPendingPrerolls()
+                    deck.player.cancelPendingPrerolls()
                     // Preroll failure is separate from readiness. Keep the same item so AVPlayer
                     // can continue buffering and the boundary can adopt it once playable.
                     updateFadePolicy()
@@ -984,18 +1059,26 @@ internal class AvPlayerMediaPlayer(
     }
 
     private fun discardDeck(deck: Deck) {
-        deck.player.cancelPendingPrerolls()
-        deck.player.pause()
+        deck.nativeQueue?.let { queue ->
+            queue.actionAtItemEnd = AVPlayerActionAtItemEndPause
+            queue.removeItem(deck.item)
+            deck.nativeQueue = null
+        }
         IosEqualizer.detach(deck.item)
-        deck.player.replaceCurrentItemWithPlayerItem(null)
+        if (deck.hasStandbyPlayer) {
+            deck.player.cancelPendingPrerolls()
+            deck.player.pause()
+            deck.player.replaceCurrentItemWithPlayerItem(null)
+        }
         deck.lease?.let { leaseCleanup.launch { IosOfflineStore.release(it) } }
     }
 
-    private fun adoptDeck(deck: Deck, start: Boolean = true) {
+    private fun adoptDeck(deck: Deck, start: Boolean = true, output: AVQueuePlayer = deck.player) {
         timeObserver?.let { player.removeTimeObserver(it) }
-        deck.player.cancelPendingPrerolls()
+        if (deck.hasStandbyPlayer) deck.player.cancelPendingPrerolls()
         deck.item.preferredForwardBufferDuration = 0.0
-        player = deck.player
+        player = output
+        player.actionAtItemEnd = AVPlayerActionAtItemEndPause
         playerItem = deck.item
         activeLease = deck.lease
         effectsReady = true
@@ -1014,7 +1097,35 @@ internal class AvPlayerMediaPlayer(
         }
     }
 
+    private fun changeBoundaryPolicy() {
+        syncNativeBoundary()
+        invalidateWarmup()
+    }
+
+    private fun canUseNativeQueue(): Boolean {
+        if (fadeEnabled || !continuousPlayback || normalizeLoudness || repeatMode == PlayerConstants.REPEAT_MODE_ONE) return false
+        val current = currentMediaItem ?: return false
+        val stream = activeStream ?: return false
+        val item = playerItem ?: return false
+        // Some streamed AAC assets report a container duration longer than the track. Those need
+        // the catalog-based cutoff and the prepared-deck fallback, as do video and adaptive media.
+        val duration = CMTimeGetSeconds(item.duration)
+        val reliableEnd = duration.isFinite() && duration > 0 &&
+            (stream.durationMs <= 0L || kotlin.math.abs(duration * 1000 - stream.durationMs) <= DURATION_SLACK_MS)
+        return reliableEnd && canPrepare(current, stream)
+    }
+
+    private fun syncNativeBoundary(reason: Int = PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO): Boolean {
+        val deck = prepared ?: return false
+        if (deck.nativeQueue !== player || player.currentItem !== deck.item ||
+            nextSlots().firstOrNull() != deck.slot
+        ) return false
+        promoteDeck(deck, reason)
+        return true
+    }
+
     private fun canFade(deck: Deck): Boolean {
+        if (deck.nativeQueue != null) return false
         val current = currentMediaItem ?: return false
         val currentStream = activeStream ?: return false
         val sameAlbum = current.mediaId in albumTrackIds && deck.slot.mediaId in albumTrackIds
@@ -1035,7 +1146,9 @@ internal class AvPlayerMediaPlayer(
         edgeWatch = scope.launch {
             while (prepared === deck && canFade(deck) && freshEnough(deck.resolved)) {
                 if (beginFade(deck)) return@launch
-                delay(if (isPlaying) 100 else 400)
+                val speed = _playbackParameters.speed.coerceIn(0.25f, 4f)
+                val untilFadeMs = ((lastDuration - currentPosition) / speed - requestedFadeMs).toLong()
+                delay(if (isPlaying) untilFadeMs.coerceIn(60L, 1_000L) else 400L)
             }
         }
     }
@@ -1094,7 +1207,7 @@ internal class AvPlayerMediaPlayer(
     }
 
     private fun deckPosition(deck: Deck): Long {
-        val seconds = CMTimeGetSeconds(deck.player.currentTime())
+        val seconds = CMTimeGetSeconds(deck.item.currentTime())
         return if (seconds.isFinite() && seconds >= 0) (seconds * 1000).roundToLong() else 0L
     }
 
@@ -1102,8 +1215,11 @@ internal class AvPlayerMediaPlayer(
         if (prepared !== deck || nextSlots().firstOrNull() != deck.slot) return
         selectionGeneration++
         val position = deckPosition(deck)
-        logPlaybackStage("promotion", "from=$index to=${deck.slot.index} incoming_ms=$position overlap=${fadeJob != null}")
+        val queued = deck.nativeQueue
+        val overlapped = fadeJob != null
+        logPlaybackStage("promotion", "from=$index to=${deck.slot.index} incoming_ms=$position overlap=$overlapped native_queue=${queued != null}")
         prepared = null
+        deck.nativeQueue = null
         fadeJob?.cancel()
         fadeJob = null
         invalidateWarmup()
@@ -1111,8 +1227,10 @@ internal class AvPlayerMediaPlayer(
         resolveJob?.cancel()
         detachItemObserver()
         IosEqualizer.detach(playerItem)
-        player.pause()
-        player.replaceCurrentItemWithPlayerItem(null)
+        if (queued == null) {
+            player.pause()
+            player.replaceCurrentItemWithPlayerItem(null)
+        }
         releaseActiveLease()
         index = deck.slot.index
         pendingPositionMs = position
@@ -1124,21 +1242,22 @@ internal class AvPlayerMediaPlayer(
         stallReported = false
         endHandled = false
         durationMismatchLogged = false
-        itemHasPlayed = true
-        adoptDeck(deck, start = false)
+        itemHasPlayed = position > 0L
+        adoptDeck(deck, start = false, output = queued ?: deck.player)
         val seconds = CMTimeGetSeconds(deck.item.duration)
         lastDuration = if (seconds.isFinite() && seconds > 0.0) (seconds * 1000).roundToLong() else 0L
         lastBufferedPosition = bufferedEndMs(deck.item)
         listeners.toList().forEach { it.onMediaItemTransition(currentMediaItem, reason) }
         notifyTimeline()
-        listeners.toList().forEach { it.onCrossfadeStateChanged(false) }
+        if (overlapped) listeners.toList().forEach { it.onCrossfadeStateChanged(false) }
         if (playerItem === deck.item) tick()
     }
 
     internal val overlapping: Boolean get() = fadeJob != null
     internal val activeItem: AVPlayerItem? get() = playerItem
     internal val standbyItem: AVPlayerItem? get() = prepared?.item
-    internal val standbyReady: Boolean get() = prepared?.let { it.buffered && validDeck(it) } == true
+    internal val standbyUsesNativeQueue: Boolean get() = prepared?.nativeQueue != null
+    internal val standbyReady: Boolean get() = prepared?.let { (it.buffered || it.nativeQueue != null) && validDeck(it) } == true
     internal val standbyPosition: Long get() = prepared?.let(::deckPosition) ?: 0L
 
     private fun observePlayerClock() {
@@ -1499,6 +1618,12 @@ internal class AvPlayerMediaPlayer(
     }
 
     private fun onEnded() {
+        if (syncNativeBoundary()) return
+        val nextQueued = prepared?.takeIf { it.nativeQueue === player && it.slot == nextSlots().firstOrNull() }
+        if (nextQueued != null && player.currentItem === playerItem) {
+            player.advanceToNextItem()
+            if (syncNativeBoundary()) return
+        }
         Logger.i("AvPlayer", "ended at ${currentPosition}ms of ${lastDuration}ms")
         val deck = prepared
         if (deck != null && fadeJob != null && deck.effectsReady && deckPosition(deck) > 0L) {
@@ -1536,6 +1661,7 @@ internal class AvPlayerMediaPlayer(
     }
 
     private fun tick() {
+        if (syncNativeBoundary()) return
         val item = playerItem ?: return
         if (stopped || !effectsReady) return
         if (item.status == AVPlayerItemStatusFailed) {
@@ -1824,7 +1950,7 @@ internal class AvPlayerMediaPlayer(
     private fun applyVolume() {
         val (outgoing, incoming) = linearAudioGains(fadeFraction, _volume * sleepFadeFactor)
         player.volume = outgoing * normalizationGain(activeStream)
-        prepared?.let { deck ->
+        prepared?.takeIf { it.hasStandbyPlayer }?.let { deck ->
             deck.player.volume = if (fadeJob != null) incoming * normalizationGain(deck.resolved) else 0f
         }
     }

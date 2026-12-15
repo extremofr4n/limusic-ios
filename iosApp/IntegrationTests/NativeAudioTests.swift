@@ -155,10 +155,10 @@ final class CrossfadeTests: XCTestCase {
         assertIsolatedAudioHost()
         let url = try audioFixture()
         defer { try? FileManager.default.removeItem(at: url) }
-        let probe = NativePlayerProbeHandle(crossfade: false)
+        let probe = NativePlayerProbeHandle(crossfade: false, nativeQueue: true)
         defer { probe.close(); try? AVAudioSession.sharedInstance().setActive(false) }
         probe.start(url)
-        try await waitForPlayback { probe.standbyReady }
+        try await waitForPlayback { probe.standbyUsesNativeQueue }
         let expected = try XCTUnwrap(probe.standbyItem)
         try await waitForPlayback { probe.index == 1 && probe.position >= 100 }
         XCTAssertEqual(probe.transitions, 2)
