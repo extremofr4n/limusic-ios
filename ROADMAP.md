@@ -32,5 +32,11 @@ Status describes the inspected source. iPhone acceptance remains a separate gate
 ## Phase 2 implementation
 
 The selected implementation is tracked in the [Phase 2 candidate notes](PHASE-2.md).
-Dedicated Siri/Shortcuts features, lock-screen widgets, playlist folders, expanded haptics,
-a yearly recap, custom smart playlists and playlist export remain outside this release.
+The Phase 3 baseline is `e4aa271f56a41332f69d8b29d669612dba88d4d4`. The owner passed
+all ten offline download acceptance tests on iPhone 17 Pro Max with iOS 27 and also
+confirmed nearly instant skipping and working crossfade on this commit.
+
+## Phase 3 scope
+
+Phase 3 targets version 0.3.0 and iOS 16. The [implementation and acceptance record](PHASE-3.md)
+tracks the 17 authorized features, local checks and physical acceptance.
