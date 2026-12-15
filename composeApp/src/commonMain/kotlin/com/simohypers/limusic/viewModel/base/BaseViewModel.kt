@@ -235,7 +235,8 @@ abstract class BaseViewModel :
         type: String,
         index: Int? = null,
     ) {
-        viewModelScope.launch {
+        playbackRequest?.cancel()
+        playbackRequest = viewModelScope.launch {
             mediaPlayerHandler.loadMediaItem(
                 anyTrack = anyTrack,
                 type = type,
@@ -245,6 +246,7 @@ abstract class BaseViewModel :
         }
     }
 
+    private var playbackRequest: Job? = null
     private val playbackSongRepository: SongRepository by inject<SongRepository>()
 
     /**
@@ -257,7 +259,8 @@ abstract class BaseViewModel :
         name: String,
     ) {
         val isRadio = endpoint.playlistId?.isRadioQueueId() == true
-        viewModelScope.launch {
+        playbackRequest?.cancel()
+        playbackRequest = viewModelScope.launch {
             playbackSongRepository.getRadioFromEndpoint(endpoint).busy(if (isRadio) Res.string.starting_radio else Res.string.loading).collectLatest { res ->
                 val tracks = res.data?.first
                 if (res is Resource.Success && !tracks.isNullOrEmpty()) {
@@ -272,7 +275,8 @@ abstract class BaseViewModel :
                             nextContinuation = true,
                         ),
                     )
-                    loadMediaItem(tracks.first(), if (isRadio) Config.RADIO_CLICK else Config.PLAYLIST_CLICK, 0)
+                    mediaPlayerHandler.loadMediaItem(tracks.first(), if (isRadio) Config.RADIO_CLICK else Config.PLAYLIST_CLICK, 0)
+                    plays.tryEmit(Unit)
                 } else {
                     makeToast(res.message ?: getString(Res.string.error))
                 }

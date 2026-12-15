@@ -20,6 +20,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -35,10 +40,16 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
+import kotlin.time.Clock
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioSessionCategoryPlayback
+import platform.AVFAudio.AVAudioSessionInterruptionNotification
+import platform.AVFAudio.AVAudioSessionRouteChangeNotification
 import platform.AVFAudio.setActive
 import platform.AVFoundation.AVPlayer
 import platform.AVFoundation.AVPlayerItem
@@ -49,6 +60,10 @@ import platform.AVFoundation.AVPlayerItemPlaybackStalledNotification
 import platform.AVFoundation.AVPlayerItemStatusFailed
 import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
 import platform.AVFoundation.AVPlayerTimeControlStatusPaused
+import platform.AVFoundation.AVPlayerStatusReadyToPlay
+import platform.AVFoundation.cancelPendingPrerolls
+import platform.AVFoundation.preferredForwardBufferDuration
+import platform.AVFoundation.prerollAtRate
 import platform.AVFoundation.AVPlayerTimeControlStatusPlaying
 import platform.AVFoundation.AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate
 import platform.AVFoundation.AVURLAsset
@@ -84,10 +99,10 @@ import platform.darwin.NSObjectProtocol
 import kotlin.math.roundToLong
 
 /**
- * How many queue entries [AvPlayerMediaPlayer.preResolveNext] warms. Two, so a skip lands on a
- * track that is already resolved as well as the one that would have played next.
+ * Never adopt a signed URL close to expiry. Bound native preroll for a standby item.
  */
-private const val PRE_RESOLVE_AHEAD = 2
+private const val PRELOAD_EXPIRY_MARGIN_MS = 15_000L
+private const val PRELOAD_TIMEOUT_MS = 8_000L
 
 /**
  * A playing item whose clock stops without a command is a stall. AVPlayer reports it as
@@ -143,25 +158,50 @@ private data class ResolvedStream(
     val url: String,
     val durationMs: Long,
     val offlineId: String? = null,
+    val expiresAt: LocalDateTime? = null,
 )
 
 /**
  * AVPlayer backend for [MediaPlayerInterface].
  *
  * The queue, the shuffle order and the repeat policy are owned by the common playback handler;
- * this class mirrors them and plays one item at a time. It deliberately starts from a single
- * AVPlayer rather than AVQueuePlayer: the handler replaces the whole queue often, and one item
- * makes a replacement an explicit, observable event.
+ * this class mirrors them with one authoritative AVPlayer item and at most one prepared
+ * successor. An explicit promotion keeps queue transitions observable.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal class AvPlayerMediaPlayer(
     private val streamRepository: StreamRepository,
     private val dataStoreManager: DataStoreManager,
 ) : MediaPlayerInterface {
-    private val player = AVPlayer().apply {
+    private fun makePlayer() = AVPlayer().apply {
         automaticallyWaitsToMinimizeStalling = true
         preventsDisplaySleepDuringVideoPlayback = false
     }
+
+    private data class QueueSlot(val index: Int, val mediaId: String, val uri: String?)
+    private class Deck(
+        val slot: QueueSlot,
+        val player: AVPlayer,
+        val item: AVPlayerItem,
+        val resolved: ResolvedStream,
+        val lease: String?,
+        val offlineRevision: Long,
+    ) {
+        var effectsReady = false
+        var prerolled = false
+    }
+
+    private var player = makePlayer()
+    private var prepared: Deck? = null
+    private var warmingSlot: QueueSlot? = null
+    private var warmingUrl: Deferred<ResolvedStream?>? = null
+    private var warmRevision = 0L
+    private var blockedWarmSlot: QueueSlot? = null
+    private var startupMark: TimeMark? = null
+    private var startupObserver: Any? = null
+    private var startupTimeout: Job? = null
+    private var startupSource = "pending"
+    private val sessionObservers = mutableListOf<NSObjectProtocol>()
     private val listeners = mutableListOf<MediaPlayerListener>()
 
     // The handler calls into the player from the main thread and AVPlayer wants its item swapped
@@ -235,10 +275,20 @@ internal class AvPlayerMediaPlayer(
         // Playback, not ambient: otherwise the silent switch mutes the app, like Media3 does not.
         AVAudioSession.sharedInstance().setCategory(AVAudioSessionCategoryPlayback, error = null)
         AVAudioSession.sharedInstance().setActive(true, error = null)
-        timeObserver =
-            player.addPeriodicTimeObserverForInterval(CMTimeMakeWithSeconds(0.5, 600), null) {
-                tick()
-            }
+        observePlayerClock()
+        val session = AVAudioSession.sharedInstance()
+        for (name in listOf(AVAudioSessionRouteChangeNotification, AVAudioSessionInterruptionNotification)) {
+            sessionObservers += NSNotificationCenter.defaultCenter.addObserverForName(
+                name, session, NSOperationQueue.mainQueue,
+            ) { invalidateWarmup() }
+        }
+        scope.launch {
+            IosOfflineStore.playbackRevision.drop(1).collect { invalidateWarmup() }
+        }
+        scope.launch {
+            combine(dataStoreManager.quality, dataStoreManager.videoQuality, dataStoreManager.cookie, ::Triple)
+                .drop(1).collect { invalidateWarmup() }
+        }
         // AVPlayer's time observer stops firing when the time stops moving: exactly the state
         // the stall detector is looking for. Keep a timer that does not depend on playback.
         watchdogJob =
@@ -262,6 +312,10 @@ internal class AvPlayerMediaPlayer(
         progressPositionMs = currentPosition
         progressMark = TimeSource.Monotonic.markNow()
         healthyMark = null
+        if (!isPlaying && startupMark == null) {
+            startupMark = TimeSource.Monotonic.markNow()
+            if (playerItem != null) startupSource = "resume"
+        }
         Logger.i("AvPlayer", "play at ${currentPosition}ms")
         playerItem?.let { if (effectsReady) startOutput() else configureActiveEqualizer(it) }
         tick()
@@ -269,12 +323,15 @@ internal class AvPlayerMediaPlayer(
 
     override fun pause() {
         _playWhenReady = false
+        clearStartupMeasurement()
         Logger.i("AvPlayer", "pause at ${currentPosition}ms")
         player.pause()
         tick()
     }
 
     override fun stop() {
+        invalidateWarmup()
+        clearStartupMeasurement()
         _playWhenReady = false
         stopped = true
         pendingPositionMs = 0L
@@ -331,7 +388,7 @@ internal class AvPlayerMediaPlayer(
 
     override fun seekToNext() {
         if (hasNextMediaItem()) {
-            load(index + 1, 0L, _playWhenReady, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+            load((index + 1) % items.size, 0L, _playWhenReady, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO)
         }
     }
 
@@ -345,7 +402,7 @@ internal class AvPlayerMediaPlayer(
 
     override fun seekToPreviousMediaItem() {
         if (hasPreviousMediaItem()) {
-            load(index - 1, 0L, _playWhenReady, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+            load((index - 1 + items.size) % items.size, 0L, _playWhenReady, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO)
         }
     }
 
@@ -409,6 +466,8 @@ internal class AvPlayerMediaPlayer(
     }
 
     override fun clearMediaItems() {
+        invalidateWarmup()
+        clearStartupMeasurement()
         resolveJob?.cancel()
         pendingPositionMs = 0L
         IosEqualizer.detach(playerItem)
@@ -523,6 +582,7 @@ internal class AvPlayerMediaPlayer(
         set(value) {
             if (field == value) return
             field = value
+            invalidateWarmup()
             listeners.toList().forEach { it.onRepeatModeChanged(value) }
         }
 
@@ -536,6 +596,7 @@ internal class AvPlayerMediaPlayer(
     override var playbackParameters: GenericPlaybackParameters
         get() = _playbackParameters
         set(value) {
+            if (value != _playbackParameters) invalidateWarmup()
             _playbackParameters = value
             applyRate()
         }
@@ -565,6 +626,7 @@ internal class AvPlayerMediaPlayer(
         bandsDb: List<Float>,
         preampDb: Float,
     ) {
+        invalidateWarmup()
         IosEqualizer.settings(bandsDb, preampDb)
         // The handler emits the stored curve at startup and on every change, including while a
         // track plays: re-attaching is what makes the slider audible without a restart.
@@ -582,11 +644,14 @@ internal class AvPlayerMediaPlayer(
     }
 
     override fun release() {
+        invalidateWarmup()
+        clearStartupMeasurement()
         detachItemObserver()
         IosEqualizer.detach(playerItem)
         playerItem = null
         resolveJob?.cancel()
-        preResolveJob?.cancel()
+        sessionObservers.forEach { NSNotificationCenter.defaultCenter.removeObserver(it) }
+        sessionObservers.clear()
         watchdogJob?.cancel()
         watchdogJob = null
         timeObserver?.let {
@@ -612,6 +677,19 @@ internal class AvPlayerMediaPlayer(
         reason: Int,
     ) {
         val item = items.getOrNull(newIndex) ?: return
+        val slot = queueSlot(newIndex)
+        val readyDeck = prepared?.takeIf {
+            positionMs == 0L && it.slot == slot && validDeck(it) && it.prerolled
+        }
+        val warmed = warmingUrl?.takeIf {
+            warmingSlot == slot && warmRevision == IosOfflineStore.playbackRevision.value
+        }
+        if (readyDeck != null) prepared = null
+        if (warmed != null) warmingUrl = null
+        invalidateWarmup()
+        clearStartupMeasurement()
+        startupMark = if (play) TimeSource.Monotonic.markNow() else null
+        startupSource = "pending"
         index = newIndex
         stopped = false
         reportedFailure = false
@@ -640,54 +718,179 @@ internal class AvPlayerMediaPlayer(
         notifyTimeline()
         Logger.d("AvPlayer", "load $newIndex ${item.mediaId} at ${positionMs}ms (play=$play)")
 
-        // The queue only carries video ids; turning one into a playable URL is a network round
-        // trip (AVPlayer cannot read youtube.com itself), so it happens off this call.
-        resolveJob =
-            scope.launch {
-                val resolved =
-                    try {
-                        resolveUri(item)
-                    } catch (c: CancellationException) {
-                        throw c
-                    } catch (t: Throwable) {
-                        Logger.e("AvPlayer", "resolve failed for ${item.mediaId}: ${t.message}")
-                        null
-                    }
-                if (resolved == null) {
-                    failLoad(item, "Aucun flux lisible pour ${item.mediaId}")
-                } else {
-                    playResolved(item, resolved)
-                }
+        if (readyDeck != null) {
+            warmed?.cancel()
+            if (queueSlot(index) == slot && !stopped) adoptDeck(readyDeck)
+            else discardDeck(readyDeck)
+            return
+        }
+        // Claim the in-flight upstream warmup when Next arrives before it finishes resolving.
+        resolveJob = scope.launch {
+            try {
+                val resolved = warmed?.await()?.takeIf(::freshEnough) ?: resolveSafely(item, allowOffline = true)
+                currentCoroutineContext().ensureActive()
+                if (resolved == null) failLoad(item, "Aucun flux lisible pour ${item.mediaId}")
+                else playResolved(item, resolved)
+            } finally {
+                warmed?.cancel()
             }
-
-        preResolveNext(newIndex)
+        }
     }
 
-    /**
-     * Warms the formats of the next queue entries while the current one plays.
-     *
-     * A cold resolve is a YouTube round trip (`getStream`), measured on device at 0.6–2.5 s, and
-     * it is the gap between two songs; a fresh format row already in the database costs one read.
-     * Resolving writes that row, so the next [load] finds it warm and starts almost at once. The
-     * job is cancelled whenever the queue moves, and its failures are logged quietly because a
-     * stream YouTube refuses here will be resolved (and reported) properly when it is reached.
-     */
-    private fun preResolveNext(from: Int) {
-        preResolveJob?.cancel()
-        val upcoming = (from + 1..from + PRE_RESOLVE_AHEAD).mapNotNull { items.getOrNull(it) }
-        if (upcoming.isEmpty()) return
-        preResolveJob =
-            scope.launch {
-                for (item in upcoming) {
-                    try {
-                        resolveUri(item)
-                    } catch (c: CancellationException) {
-                        throw c
-                    } catch (t: Throwable) {
-                        Logger.w("AvPlayer", "pre-resolve failed for ${item.mediaId}: ${t.message}")
+    private fun queueSlot(index: Int): QueueSlot? =
+        items.getOrNull(index)?.let { QueueSlot(index, it.mediaId, it.uri) }
+
+    private fun nextSlots(): List<QueueSlot> {
+        if (repeatMode == PlayerConstants.REPEAT_MODE_ONE || index !in items.indices) return emptyList()
+        return (1..minOf(2, items.lastIndex)).mapNotNull { distance ->
+            val target = index + distance
+            val wrapped = if (repeatMode == PlayerConstants.REPEAT_MODE_ALL) target % items.size else target
+            queueSlot(wrapped)
+        }
+    }
+
+    private fun freshEnough(stream: ResolvedStream): Boolean =
+        stream.expiresAt?.let { it.toInstant(TimeZone.currentSystemDefault()) > Clock.System.now() + PRELOAD_EXPIRY_MARGIN_MS.milliseconds }
+            ?: true
+
+    private fun validDeck(deck: Deck): Boolean =
+        deck.effectsReady && deck.item.status == AVPlayerItemStatusReadyToPlay &&
+            deck.offlineRevision == IosOfflineStore.playbackRevision.value && freshEnough(deck.resolved)
+
+    /** Extends the existing two-URL warmup with at most one prepared audio item. */
+    private fun preResolveNext() {
+        if (stopped || !_playWhenReady || !itemHasPlayed || !isPlaying) return
+        val slots = nextSlots()
+        val next = slots.firstOrNull() ?: return
+        if (warmingSlot == next || blockedWarmSlot == next) return
+        invalidateWarmup()
+        warmingSlot = next
+        warmRevision = IosOfflineStore.playbackRevision.value
+        val first = items[next.index]
+        val resolving = scope.async { resolveSafely(first, allowOffline = true) }
+        warmingUrl = resolving
+        preResolveJob = scope.launch {
+            val stream = resolving.await()
+            if (stream != null && freshEnough(stream) && canPrepare(first, stream)) {
+                prepareDeck(next, stream)
+            }
+        }
+        // The second entry still warms the same persisted format cache. Keep one extraction
+        // in flight, and avoid tying the second lookup to AVPlayer preroll completion.
+        secondWarmJob = scope.launch {
+            resolving.join()
+            val second = slots.getOrNull(1) ?: return@launch
+            val item = items.getOrNull(second.index)?.takeIf { queueSlot(second.index) == second } ?: return@launch
+            if (second.mediaId != next.mediaId || second.uri != next.uri) resolveSafely(item, allowOffline = true)
+        }
+    }
+
+    private fun canPrepare(item: GenericMediaItem, stream: ResolvedStream): Boolean =
+        !sourceId(item).startsWith(MERGING_DATA_TYPE.VIDEO) &&
+            !stream.url.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
+
+    private fun sourceId(item: GenericMediaItem): String = item.uri?.takeIf { it.isNotBlank() } ?: item.mediaId
+
+    private var secondWarmJob: Job? = null
+
+    private suspend fun prepareDeck(slot: QueueSlot, stream: ResolvedStream) {
+        var lease: String? = null
+        try {
+            val revision = warmRevision
+            val offlineId = stream.offlineId
+            if (offlineId != null) {
+                withContext(Dispatchers.IO) { lease = runCatching { IosOfflineStore.acquire(offlineId) }.getOrNull() }
+                if (lease == null) return
+            }
+            if (warmingSlot != slot || queueSlot(slot.index) != slot) return
+            val url = playerURL(lease ?: stream.url) ?: return
+            val item = AVPlayerItem(asset = AVURLAsset(uRL = url, options = null)).apply {
+                preferredForwardBufferDuration = 1.0
+            }
+            val standby = makePlayer().apply { volume = 0f }
+            val deck = Deck(slot, standby, item, stream, lease, revision)
+            prepared = deck
+            lease = null
+            standby.replaceCurrentItemWithPlayerItem(item)
+            IosEqualizer.applyTo(item) { error ->
+                if (playerItem === item && error != null) effectFailure(error)
+                else if (prepared === deck) {
+                    if (error == null) deck.effectsReady = true
+                    else {
+                        invalidateWarmup()
+                        blockedWarmSlot = slot
                     }
                 }
             }
+
+            val started = TimeSource.Monotonic.markNow()
+            while (prepared === deck && started.elapsedNow().inWholeMilliseconds < PRELOAD_TIMEOUT_MS) {
+                if (item.status == AVPlayerItemStatusFailed) break
+                if (validDeck(deck) && standby.status == AVPlayerStatusReadyToPlay) {
+                    val speed = _playbackParameters.speed.coerceIn(0.25f, 4f)
+                    standby.prerollAtRate(speed) { ok ->
+                        scope.launch { if (prepared === deck) deck.prerolled = ok }
+                    }
+                    // Keep the preroll result and deck for promotion. Cancel a stalled preroll.
+                    while (prepared === deck && !deck.prerolled && started.elapsedNow().inWholeMilliseconds < PRELOAD_TIMEOUT_MS) {
+                        delay(50)
+                    }
+                    if (prepared !== deck || deck.prerolled) return
+                    break
+                }
+                delay(50)
+            }
+            if (prepared === deck) {
+                invalidateWarmup()
+                blockedWarmSlot = slot
+            }
+        } finally {
+            lease?.let { path -> withContext(NonCancellable + Dispatchers.IO) { IosOfflineStore.release(path) } }
+        }
+    }
+
+    private fun invalidateWarmup() {
+        warmingUrl?.cancel()
+        warmingUrl = null
+        warmingSlot = null
+        blockedWarmSlot = null
+        secondWarmJob?.cancel()
+        secondWarmJob = null
+        preResolveJob?.cancel()
+        preResolveJob = null
+        val deck = prepared ?: return
+        prepared = null
+        discardDeck(deck)
+    }
+
+    private fun discardDeck(deck: Deck) {
+        deck.player.cancelPendingPrerolls()
+        deck.player.pause()
+        IosEqualizer.detach(deck.item)
+        deck.player.replaceCurrentItemWithPlayerItem(null)
+        deck.lease?.let { leaseCleanup.launch { IosOfflineStore.release(it) } }
+    }
+
+    private fun adoptDeck(deck: Deck) {
+        timeObserver?.let { player.removeTimeObserver(it) }
+        deck.player.cancelPendingPrerolls()
+        deck.item.preferredForwardBufferDuration = 0.0
+        player = deck.player
+        playerItem = deck.item
+        activeLease = deck.lease
+        effectsReady = true
+        expectedDurationMs = deck.resolved.durationMs
+        startupSource = "preloaded"
+        IosPlayback.player = player
+        attachItemObserver(deck.item)
+        observePlayerClock()
+        applyVolume()
+        startOutput()
+        tick()
+    }
+
+    private fun observePlayerClock() {
+        timeObserver = player.addPeriodicTimeObserverForInterval(CMTimeMakeWithSeconds(0.5, 600), null) { tick() }
     }
 
     /**
@@ -730,7 +933,7 @@ internal class AvPlayerMediaPlayer(
         val cachedUrl = if (isVideo) cached?.videoUrl else cached?.audioUrl
         if (cached != null && cachedUrl != null && cached.expiredTime > now()) {
             Logger.d("AvPlayer", "cached stream for $videoId (itag ${cached.itag})")
-            return ResolvedStream(cachedUrl, cached.durationMs())
+            return ResolvedStream(withoutRange(cachedUrl), cached.durationMs(), expiresAt = cached.expiredTime)
         }
 
         val fresh =
@@ -746,7 +949,7 @@ internal class AvPlayerMediaPlayer(
         // row holds the catalog length for the stream we just got. A live stream writes none, and
         // a row left by an earlier play is expired: neither may cap anything.
         val row = streamRepository.getNewFormat(cacheKey).firstOrNull()?.takeIf { it.expiredTime > now() }
-        return ResolvedStream(withoutRange(fresh), row?.durationMs() ?: 0L)
+        return ResolvedStream(withoutRange(fresh), row?.durationMs() ?: 0L, expiresAt = row?.expiredTime)
     }
 
     /** The catalog length of a format row, in milliseconds, or 0 when YouTube did not give one. */
@@ -807,22 +1010,27 @@ internal class AvPlayerMediaPlayer(
                 return
             }
             if (attachResolved(stream, lease)) lease = null
+            else failLoad(item, "URL audio invalide")
         } finally {
             lease?.let { path -> withContext(NonCancellable + Dispatchers.IO) { IosOfflineStore.release(path) } }
         }
     }
 
+    private fun playerURL(url: String): NSURL? =
+        if (url.startsWith("http://") || url.startsWith("https://")) NSURL.URLWithString(url)
+        else NSURL.fileURLWithPath(iosPathOf(url))
+
     private fun attachResolved(
         stream: ResolvedStream,
         lease: String?,
     ): Boolean {
-        val url = stream.url
-        val nsUrl =
-            if (url.startsWith("http://") || url.startsWith("https://")) {
-                NSURL.URLWithString(url)
-            } else {
-                NSURL.fileURLWithPath(iosPathOf(url))
-            } ?: return false
+        val nsUrl = playerURL(stream.url) ?: return false
+        startupSource = when {
+            lease != null -> "download"
+            stream.expiresAt != null -> "signed-stream"
+            else -> "direct"
+        }
+        startupMark?.let { Logger.i("PlaybackLatency", "source=$startupSource resolved_ms=${it.elapsedNow().inWholeMilliseconds}") }
 
         expectedDurationMs =
             if (stream.durationMs > 0L) stream.durationMs else expectedDurationMs
@@ -874,8 +1082,30 @@ internal class AvPlayerMediaPlayer(
     private fun startOutput() {
         if (!_playWhenReady || !effectsReady) return
         progressMark = TimeSource.Monotonic.markNow()
+        val mark = startupMark
+        val initialPosition = currentPosition
+        if (mark != null && startupObserver == null) {
+            startupObserver = player.addPeriodicTimeObserverForInterval(CMTimeMakeWithSeconds(0.05, 600), null) {
+                if (startupMark === mark && isPlaying && currentPosition > initialPosition) {
+                    Logger.i("PlaybackLatency", "source=$startupSource advancing_ms=${mark.elapsedNow().inWholeMilliseconds}")
+                    clearStartupMeasurement()
+                }
+            }
+            startupTimeout = scope.launch {
+                delay(STARTUP_STALL_AFTER_MS)
+                clearStartupMeasurement()
+            }
+        }
         player.play()
         applyRate()
+    }
+
+    private fun clearStartupMeasurement() {
+        startupObserver?.let { player.removeTimeObserver(it) }
+        startupObserver = null
+        startupMark = null
+        startupTimeout?.cancel()
+        startupTimeout = null
     }
 
     private fun configureActiveEqualizer(item: AVPlayerItem) {
@@ -903,6 +1133,7 @@ internal class AvPlayerMediaPlayer(
     private fun effectFailure(message: String) {
         effectsReady = false
         _playWhenReady = false
+        clearStartupMeasurement()
         player.pause()
         notifyLoading(false)
         notifyIsPlaying(false)
@@ -1055,6 +1286,7 @@ internal class AvPlayerMediaPlayer(
         val position = currentPosition
         if (playing) lastKnownPositionMs = position
         if (position > 0L) itemHasPlayed = true
+        if (playing && itemHasPlayed) preResolveNext()
         if (control != lastTimeControlStatus) {
             lastTimeControlStatus = control
             // Every commanded and uncommanded stop passes through here: an item that ends early,
@@ -1152,6 +1384,8 @@ internal class AvPlayerMediaPlayer(
         val item = currentMediaItem ?: return false
         // Nothing was ever heard: the URL may simply be stale, and its client has not failed yet.
         val neverPlayed = !itemHasPlayed && at <= 0L
+        invalidateWarmup()
+        clearStartupMeasurement()
         recoveryAttempts++
         pendingPositionMs = at
         progressPositionMs = at
@@ -1274,6 +1508,7 @@ internal class AvPlayerMediaPlayer(
     }
 
     private fun notifyTimeline() {
+        if (warmingSlot != null && warmingSlot != nextSlots().firstOrNull()) invalidateWarmup()
         listeners.toList().forEach { it.onTimelineChanged(items, "avplayer") }
     }
 
