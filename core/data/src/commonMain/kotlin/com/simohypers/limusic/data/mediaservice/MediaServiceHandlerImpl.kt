@@ -309,6 +309,10 @@ internal class MediaServiceHandlerImpl(
 
     /** Bumped by every load the user starts; a network answer for an older one is dropped. */
     private var generation = 0L
+    private var selectionVersion = 0L
+    private var queuePageJob: Job? = null
+    private var queuePageEpoch = -1L
+    private var songRadioJob: Job? = null
 
     /** Bumped on every change to the list, so saving rewrites the list only when it moved. */
     private var listVersion = 0
@@ -482,9 +486,8 @@ internal class MediaServiceHandlerImpl(
                 mediaItem.mediaId
             }
         newPlay(videoId)
-        val track =
-            queueData.value.data.listTracks
-                .find { it.videoId == videoId }
+        val track = q.items.getOrNull(q.current)?.takeIf { it.videoId == videoId }
+            ?: q.items.firstOrNull { it.videoId == videoId }
         // Now, not after the database read below: the player can start the next song within
         // milliseconds, and its length and position must not land on the previous track's card.
         discord.setTrack(
@@ -509,17 +512,14 @@ internal class MediaServiceHandlerImpl(
                 isVideo = MusicVideoType.isVideoSong(track?.videoType),
             )
         coroutineScope.launch { lastfmScrobbler.onTrackStarted(scrobbleTrack) }
-        _nowPlayingState.update {
-            it.copy(
-                mediaItem = mediaItem,
-                track = track,
-            )
-        }
+        songEntityJob?.cancel()
+        getDataOfNowPlayingTrackStateJob?.cancel()
+        getFormatJob?.cancel()
+        _nowPlayingState.value = NowPlayingTrackState(mediaItem, track, track?.toSongEntity() ?: mediaItem.toSongEntity())
+        _controlState.update { it.copy(isLiked = false) }
         _format.value = null
         // The outgoing song's row stops feeding the state now: the new row is shown before the
         // writes below, and any write to the old row after that would put it back on screen.
-        songEntityJob?.cancel()
-        getDataOfNowPlayingTrackStateJob?.cancel()
         getDataOfNowPlayingTrackStateJob =
             coroutineScope.launch {
                 Logger.d(TAG, "getDataOfNowPlayingState: $videoId")
@@ -561,7 +561,7 @@ internal class MediaServiceHandlerImpl(
                         _controlState.update { it.copy(isLiked = false) }
                         var thumbUrl =
                             track?.thumbnails?.lastOrNull()?.url
-                                ?: "http://i.ytimg.com/vi/${track?.videoId}/maxresdefault.jpg"
+                                ?: "http://i.ytimg.com/vi/$videoId/maxresdefault.jpg"
                         Logger.d(TAG, "getDataOfNowPlayingState before: $thumbUrl")
                         thumbUrl = Regex("=w\\d+-h\\d+").replace(thumbUrl, "=w544-h544")
                         val songEntity =
@@ -580,6 +580,7 @@ internal class MediaServiceHandlerImpl(
                         reportTrack(songEntity, restart = false)
                     }
                 }
+                track?.durationSeconds?.let { songRepository.updateDurationSeconds(it, videoId) }
                 songEntityJob?.cancel()
                 songEntityJob =
                     coroutineScope.launch {
@@ -826,7 +827,8 @@ internal class MediaServiceHandlerImpl(
             }
 
             PlayerEvent.PlayPause -> {
-                if (player.isPlaying) {
+                if (player.playWhenReady && player.playbackState != PlayerConstants.STATE_ENDED &&
+                    (player.isPlaying || player.playbackState == PlayerConstants.STATE_BUFFERING)) {
                     player.pause()
                     stopProgressUpdate()
                 } else {
@@ -842,6 +844,10 @@ internal class MediaServiceHandlerImpl(
             PlayerEvent.SkipToPrevious -> previous(always = true)
 
             PlayerEvent.Stop -> {
+                selectionVersion++
+                songEntityJob?.cancel()
+                getDataOfNowPlayingTrackStateJob?.cancel()
+                getFormatJob?.cancel()
                 stopProgressUpdate()
                 player.stop()
                 _nowPlayingState.value = NowPlayingTrackState.initial()
@@ -1053,12 +1059,12 @@ internal class MediaServiceHandlerImpl(
         Logger.i("Playback", "new queue from \"${track.title}\" (${track.videoId}), $type")
         val data = pending
         pending = null
+        val selection = ++selectionVersion
         if (track.isExplicit && dataStoreManager.explicitContentEnabled.first() == FALSE) {
-            showToast(ToastType.ExplicitContent)
+            if (selection == selectionVersion) showToast(ToastType.ExplicitContent)
             return
         }
-        songRepository.insertSong(track.toSongEntity()).singleOrNull()
-        track.durationSeconds?.let { songRepository.updateDurationSeconds(it, track.videoId) }
+        if (selection != selectionVersion) return
         val play = type != RECOVER_TRACK_QUEUE
         if (data == null || type !in listOf(PLAYLIST_CLICK, ALBUM_CLICK, RADIO_CLICK)) {
             playSong(track, play)
@@ -1083,10 +1089,11 @@ internal class MediaServiceHandlerImpl(
      * A song clicked outside the queue: it replaces the queue (kept for Previous), then its radio is
      * hydrated behind it, unless Autoplay is off, in which case the queue ends with it.
      */
-    private suspend fun playSong(
+    private fun playSong(
         seed: Track,
         play: Boolean,
     ) {
+        songRadioJob?.cancel()
         val gen = ++generation
         val radio = autoplayOn()
         q.startSong(seed, player.contentPosition, radio, stickyShuffle, gen)
@@ -1095,11 +1102,16 @@ internal class MediaServiceHandlerImpl(
         sync(reload = true, playWhenReady = play)
         if (!radio) return
         // The radio playlist itself: a bare next(videoId) answers with the song and a pointer only.
-        val page = radioPage(seed.videoId, "RDAMVM${seed.videoId}")
-        if (q.hydrating == gen) q.hydrating = null
-        if (page == null || generation != gen) return
-        q.absorbSongRadio(freshened(page), shuffleWhole)
-        sync()
+        songRadioJob = coroutineScope.launch {
+            try {
+                val page = radioPage(seed.videoId, "RDAMVM${seed.videoId}")?.let { freshened(it) }
+                if (page == null || generation != gen) return@launch
+                q.absorbSongRadio(page, shuffleWhole)
+                sync()
+            } finally {
+                if (q.hydrating == gen) q.hydrating = null
+            }
+        }
     }
 
     /**
@@ -1113,6 +1125,7 @@ internal class MediaServiceHandlerImpl(
         play: Boolean,
         radio: Boolean = false,
     ) {
+        songRadioJob?.cancel()
         generation++
         q.startTracks(list, start, data.playlistId, data.playlistName, data.shuffle, stickyShuffle, shuffleWhole, player.contentPosition, data.dynamic)
         q.radio = radio
@@ -1141,6 +1154,8 @@ internal class MediaServiceHandlerImpl(
         name: String?,
         play: Boolean,
     ) {
+        val selection = selectionVersion
+        val gen = generation
         var page = list
         if (page.size <= 1 && seed.startsWith("RDAMVM")) {
             songRepository
@@ -1154,6 +1169,7 @@ internal class MediaServiceHandlerImpl(
         val items = page.toMutableList()
         val after = (start + 1).coerceAtMost(items.size)
         items.subList(after, items.size).let { rest -> freshen(rest, heardLately(rest)) }
+        if (selection != selectionVersion || gen != generation) return
         if (q.items.getOrNull(q.current)?.videoId == seedVideoId && player.mediaItemCount > 0) {
             if (!stickyShuffle) q.shuffleOrig = null
             q.spliceRadio(items, seed, name)
@@ -1198,7 +1214,9 @@ internal class MediaServiceHandlerImpl(
         first: String,
         fromNext: Boolean,
     ) {
-        coroutineScope.launch {
+        queuePageJob?.cancel()
+        queuePageEpoch = epoch
+        queuePageJob = coroutineScope.launch {
             var token: String = first
             // ponytail: 50 pages, ~5k tracks, like desktop. Raise it if a real playlist hits it.
             repeat(50) {
@@ -1318,6 +1336,8 @@ internal class MediaServiceHandlerImpl(
         play: Boolean? = null,
     ) {
         if (index !in q.items.indices) return
+        selectionVersion++
+        songRadioJob?.cancel()
         generation++
         q.seekTo(index)
         player.seekTo(index, 0)
@@ -1471,6 +1491,9 @@ internal class MediaServiceHandlerImpl(
     }
 
     private fun resetQueue() {
+        selectionVersion++
+        songRadioJob?.cancel()
+        queuePageJob?.cancel()
         q.items = mutableListOf()
         q.current = 0
         q.shuffleOrig = null
@@ -1494,6 +1517,7 @@ internal class MediaServiceHandlerImpl(
         startPositionMs: Long = 0L,
         playWhenReady: Boolean? = null,
     ) {
+        if (queuePageEpoch != q.epoch) queuePageJob?.cancel()
         listVersion++
         if (q.items.isEmpty()) {
             player.clearMediaItems()

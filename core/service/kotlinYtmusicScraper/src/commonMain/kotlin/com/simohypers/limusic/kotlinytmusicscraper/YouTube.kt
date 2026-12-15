@@ -110,12 +110,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.daysUntil
 import kotlinx.datetime.toLocalDateTime
@@ -1374,7 +1375,19 @@ class YouTube {
      */
     private val playerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val playerLock = Mutex()
-    private val playerJobs = mutableMapOf<String, Deferred<Triple<String?, PlayerResponse, MediaType>>>()
+    private data class PlayerRequest(
+        val videoId: String,
+        val playlistId: String?,
+        val noLogIn: Boolean,
+        val language: String?,
+        val lowQuality: Boolean,
+    )
+
+    private class PendingPlayerRequest(val job: Deferred<Triple<String?, PlayerResponse, MediaType>>) {
+        var waiters = 0
+    }
+
+    private val playerJobs = mutableMapOf<PlayerRequest, PendingPlayerRequest>()
 
     /** Video id to when a stream of it failed in the player; see [markStreamFailed]. */
     private val webRemixFailedAt = mutableMapOf<String, TimeSource.Monotonic.ValueTimeMark>()
@@ -1393,23 +1406,32 @@ class YouTube {
         noLogIn: Boolean = false,
         preferredAudioLanguage: String? = null,
         lowAudioQuality: Boolean = false,
-    ): Result<Triple<String?, PlayerResponse, MediaType>> =
-        runCatching {
-            val job =
-                playerLock.withLock {
-                    playerJobs[videoId] ?: playerScope
-                        .async { resolveStream(videoId, playlistId, preferredAudioLanguage, lowAudioQuality) }
-                        .also { job ->
-                            playerJobs[videoId] = job
-                            job.invokeOnCompletion {
-                                playerScope.launch {
-                                    playerLock.withLock { if (playerJobs[videoId] === job) playerJobs.remove(videoId) }
-                                }
-                            }
-                        }
-                }
-            job.await()
+    ): Result<Triple<String?, PlayerResponse, MediaType>> {
+        val key = PlayerRequest(videoId, playlistId, noLogIn, preferredAudioLanguage, lowAudioQuality)
+        val pending = playerLock.withLock {
+            playerJobs.getOrPut(key) {
+                PendingPlayerRequest(playerScope.async {
+                    resolveStream(videoId, playlistId, preferredAudioLanguage, lowAudioQuality)
+                })
+            }.also { it.waiters++ }
         }
+        return try {
+            Result.success(pending.job.await())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            Result.failure(failure)
+        } finally {
+            withContext(NonCancellable) {
+                playerLock.withLock {
+                    if (--pending.waiters == 0) {
+                        playerJobs.remove(key)
+                        pending.job.cancel()
+                    }
+                }
+            }
+        }
+    }
 
     /**
      * A stream [player] handed out failed in the player anyway. The next resolve of [videoId] skips
