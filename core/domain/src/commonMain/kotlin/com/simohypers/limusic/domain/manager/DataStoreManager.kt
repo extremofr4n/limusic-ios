@@ -44,6 +44,10 @@ interface DataStoreManager {
 
     suspend fun setMoodArtworkCache(json: String)
 
+    suspend fun exportPreferences(): String
+
+    suspend fun restorePreferences(encoded: String): Boolean
+
     fun getString(key: String): Flow<String?>
 
     suspend fun putString(

@@ -122,6 +122,9 @@ internal class SongRepositoryImpl(
 
     override suspend fun keptVideoIds(): Set<String> = withContext(Dispatchers.IO) { localDataSource.keptVideoIds().toSet() }
 
+    override suspend fun findLocalTracks(query: String, downloadedOnly: Boolean): List<SongEntity> =
+        withContext(Dispatchers.IO) { localDataSource.findLocalTracks(query, downloadedOnly) }
+
     override fun downloadCount(videoIds: List<String>): Flow<DownloadCount> = localDataSource.downloadCount(videoIds)
 
     override fun downloadedVideoIds(): Flow<Set<String>> = localDataSource.downloadedVideoIds().map { it.toSet() }.flowOn(Dispatchers.IO)
@@ -243,7 +246,7 @@ internal class SongRepositoryImpl(
 
     override fun listenTimes() = localDataSource.listenTimes().flowOn(Dispatchers.IO)
 
-    override suspend fun getSongPlaysSince(since: Long) = withContext(Dispatchers.IO) { localDataSource.getSongPlaysSince(since) }
+    override suspend fun getSongPlaysSince(since: Long, until: Long) = withContext(Dispatchers.IO) { localDataSource.getSongPlaysSince(since, until) }
 
     override suspend fun resetTotalPlayTime(videoId: String) =
         withContext(Dispatchers.IO) {

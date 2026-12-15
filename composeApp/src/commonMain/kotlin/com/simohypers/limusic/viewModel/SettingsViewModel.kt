@@ -1,5 +1,11 @@
 package com.simohypers.limusic.viewModel
 
+import com.simohypers.limusic.domain.data.model.settings.PortablePreferences
+import com.simohypers.limusic.expect.shareDocument
+import limusic.composeapp.generated.resources.preferences_restore_title
+import limusic.composeapp.generated.resources.preferences_restore_preview
+import limusic.composeapp.generated.resources.preferences_restore_invalid
+import limusic.composeapp.generated.resources.preferences_restore_done
 import com.simohypers.limusic.domain.repository.LyricsCanvasRepository
 import com.simohypers.limusic.domain.data.model.lyrics.LyricsSource
 import androidx.lifecycle.viewModelScope
@@ -627,6 +633,46 @@ class SettingsViewModel(
         }
     }
 
+    fun exportSettingsFile() {
+        viewModelScope.launch {
+            val encoded = dataStoreManager.exportPreferences()
+            if (!shareDocument("limusic-settings.json", encoded.encodeToByteArray())) {
+                makeToast(getString(Res.string.preferences_restore_invalid))
+            }
+        }
+    }
+
+    fun previewSettingsFile(uri: Uri) {
+        viewModelScope.launch {
+            val text = try {
+                withContext(Dispatchers.IO) { readPickedFile(uri, maxBytes = 64 * 1024).decodeToString(throwOnInvalidSequence = true) }
+            } catch (cancelled: kotlin.coroutines.cancellation.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            val backup = text?.let(PortablePreferences::decode)
+            if (backup == null) {
+                makeToast(getString(Res.string.preferences_restore_invalid))
+                return@launch
+            }
+            val summary = backup.values.keys.sorted().take(12).joinToString(", ") { it.replace('_', ' ') }
+            setBasicAlertData(
+                SettingBasicAlertState(
+                    title = getString(Res.string.preferences_restore_title),
+                    message = formatString(Res.string.preferences_restore_preview, backup.values.size, summary),
+                    confirm = getString(Res.string.preferences_restore_title) to {
+                        viewModelScope.launch {
+                            val restored = dataStoreManager.restorePreferences(requireNotNull(text))
+                            makeToast(getString(if (restored) Res.string.preferences_restore_done else Res.string.preferences_restore_invalid))
+                        }
+                    },
+                    dismiss = getString(Res.string.cancel),
+                ),
+            )
+        }
+    }
+
     fun setAlertData(alertData: SettingAlertState?) {
         _alertData.value = alertData
     }
@@ -1141,6 +1187,16 @@ class SettingsViewModel(
     /** Desktop's queue settings: DataStore keys holding "true" or "false", off by default. */
     fun queueSetting(key: String) = dataStoreManager.getString(key).map { it == "true" }
 
+    val cellularAudioQuality = dataStoreManager.getString(com.simohypers.limusic.common.IOS_CELLULAR_QUALITY)
+
+    fun setCellularAudioQuality(value: String?) {
+        viewModelScope.launch {
+            dataStoreManager.putString(com.simohypers.limusic.common.IOS_CELLULAR_QUALITY, value.orEmpty())
+        }
+    }
+
+    fun defaultOnSetting(key: String) = dataStoreManager.getString(key).map { it != "false" }
+
     fun setQueueSetting(
         key: String,
         on: Boolean,
@@ -1414,7 +1470,7 @@ expect suspend fun restoreNative(
 )
 
 /** Reads the whole of a file the user picked: a content Uri on Android, a plain path on Desktop. */
-expect suspend fun readPickedFile(uri: Uri): ByteArray
+expect suspend fun readPickedFile(uri: Uri, maxBytes: Int? = null): ByteArray
 
 expect suspend fun backupNative(
     commonRepository: CommonRepository,

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 development candidate
+
+- Added Lock Screen widgets, native Shortcuts, configurable artwork gestures and iOS player haptics.
+- Added downloaded-file loudness analysis, ReplayGain tag support, silence-aware AutoMix and an independent cellular streaming setting.
+- Added local playlist folders, smart playlists, playlist export, named queues, yearly recap, offline lyric improvements, local search and settings backup.
+- Restored the Last.fm entry in Integrations and documented private build credentials.
+- Recorded the physically accepted Phase 2 offline baseline and isolated the entitlement-dependent CarPlay project.
+
+See [Phase 3 status](PHASE-3.md) for implemented scope, outstanding features and acceptance.
+
 ## Phase 2 offline download fix
 
 - Resolve AAC download URLs and their metadata together. Accept an authoritative length

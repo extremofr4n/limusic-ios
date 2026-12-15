@@ -1,5 +1,6 @@
 package com.simohypers.limusic.data.mediaservice
 
+import com.simohypers.limusic.common.OFFLINE_LYRICS_PREFERENCE
 import com.simohypers.limusic.common.isSafeOfflineId
 import com.simohypers.limusic.common.Connectivity
 import com.simohypers.limusic.common.OfflineRequestState
@@ -165,8 +166,9 @@ internal class IosDownloadHandler(
                 // repeating successful work or changing the audio download state.
                 val retained = retryOfflineMetadata(
                     lyrics = {
+                        val keepLyrics = settings.getString(OFFLINE_LYRICS_PREFERENCE).first() != "false"
                         val order = LyricsSource.order(settings.lyricsProviders.first())
-                        if (order.none { it.second }) true else withTimeoutOrNull(20_000) {
+                        if (!keepLyrics || order.none { it.second }) true else withTimeoutOrNull(20_000) {
                             lyrics.getLyrics(id, song.title, song.artistName.orEmpty().joinToString(", "),
                                 song.albumName, song.durationSeconds, order) != null
                         } ?: false

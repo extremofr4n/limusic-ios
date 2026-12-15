@@ -1,5 +1,20 @@
 package com.simohypers.limusic.viewModel
 
+import com.simohypers.limusic.common.OFFLINE_LYRICS_PREFERENCE
+import com.simohypers.limusic.domain.data.entities.TranslatedLyricsEntity
+import okio.ByteString.Companion.encodeUtf8
+import com.simohypers.limusic.domain.mediaservice.SavedQueue
+import com.simohypers.limusic.domain.mediaservice.SAVED_QUEUES_KEY
+import com.simohypers.limusic.domain.mediaservice.MAX_SAVED_QUEUES
+import com.simohypers.limusic.domain.mediaservice.readSavedQueues
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import com.simohypers.limusic.expect.shareDocument
+import com.simohypers.limusic.domain.data.model.importdata.PlaylistExportFormat
+import com.simohypers.limusic.domain.data.model.importdata.exportPlaylist
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.simohypers.limusic.expect.PLAYER_HAPTICS_KEY
 import com.simohypers.limusic.expect.playControlHaptic
 import androidx.compose.ui.graphics.Color
@@ -729,7 +744,7 @@ class SharedViewModel(
             if (_nowPlayingState.value?.songEntity?.videoId != song.videoId) return@launch
             showLyrics(song.videoId, entity)
             // A cached lyric is shown at once and brought up to date behind it (Limusic Lyrics).
-            if (entity != null && lyricsCanvasRepository.recheckLyrics(song.videoId, song.title, artist, durationSeconds, order, twin)) {
+            if (entity != null && Connectivity.state.value.hasNetwork && lyricsCanvasRepository.recheckLyrics(song.videoId, song.title, artist, durationSeconds, order, twin)) {
                 val fresh = fetch()
                 if (_nowPlayingState.value?.songEntity?.videoId == song.videoId) showLyrics(song.videoId, fresh)
             }
@@ -751,10 +766,31 @@ class SharedViewModel(
                 }
                 val rows = original?.lines.orEmpty()
                 val plain = rows.map { it.words.stripRichSyncTimestamps() }
-                val translations =
-                    if (language.isBlank() || plain.isEmpty() || plain.size > 400 || plain.sumOf { it.length } > 24_000) null
-                    else translationCache.resolve(language, plain, ::translateLyricsOnDevice)
+                val song = _nowPlayingState.value?.songEntity
+                val acceptable = original != null && language.isNotBlank() && plain.isNotEmpty() &&
+                    plain.size <= 400 && plain.sumOf { it.length } <= 24_000
+                val retainedId = song?.videoId?.takeIf {
+                    acceptable && song.downloadState == DownloadState.STATE_DOWNLOADED &&
+                        dataStoreManager.getString(OFFLINE_LYRICS_PREFERENCE).first() != "false"
+                }
+                val fingerprint = retainedId?.let {
+                    val digest = Json.encodeToString(original).encodeUtf8().sha256().hex()
+                    "$language:$digest"
+                }
+                val saved = if (retainedId != null && fingerprint != null) {
+                    lyricsCanvasRepository.savedTranslation(retainedId, fingerprint)?.takeUnless { it.error }?.lines?.map { it.words }
+                } else null
+                val translations = if (acceptable) {
+                    saved ?: translationCache.resolve(language, plain, ::translateLyricsOnDevice)
+                } else null
                 val aligned = if (original != null && translations != null) alignTranslatedLyrics(original, translations) else null
+                if (saved == null && aligned != null && retainedId != null && fingerprint != null &&
+                    _nowPlayingState.value?.songEntity?.videoId == retainedId
+                ) {
+                    lyricsCanvasRepository.saveTranslation(TranslatedLyricsEntity(
+                        retainedId, fingerprint, false, aligned.lines, aligned.syncType,
+                    ))
+                }
                 _nowPlayingScreenData.update { screen ->
                     val current = screen.lyricsData
                     if (current == null || current.lyrics != original) screen
@@ -1078,6 +1114,42 @@ class SharedViewModel(
         }
     }
 
+    private val savedQueueWrites = Mutex()
+    val namedQueues = dataStoreManager.getString(SAVED_QUEUES_KEY).map(::readSavedQueues)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun saveNamedQueue(name: String) {
+        val snapshot = mediaPlayerHandler.snapshotNamedQueue(name) ?: return
+        viewModelScope.launch {
+            savedQueueWrites.withLock {
+                val queues = readSavedQueues(dataStoreManager.getString(SAVED_QUEUES_KEY).first())
+                val updated = (listOf(snapshot) + queues.filterNot { it.name.equals(snapshot.name, ignoreCase = true) })
+                if (updated.size <= MAX_SAVED_QUEUES) {
+                    val encoded = withContext(Dispatchers.Default) { Json.encodeToString(updated) }
+                    if (encoded.length <= 10_000_000) dataStoreManager.putString(SAVED_QUEUES_KEY, encoded)
+                }
+            }
+        }
+    }
+
+    fun deleteNamedQueue(name: String) {
+        viewModelScope.launch {
+            savedQueueWrites.withLock {
+                val queues = readSavedQueues(dataStoreManager.getString(SAVED_QUEUES_KEY).first())
+                dataStoreManager.putString(SAVED_QUEUES_KEY, Json.encodeToString(queues.filterNot { it.name == name }))
+            }
+        }
+    }
+
+    fun restoreNamedQueue(queue: SavedQueue): Boolean = mediaPlayerHandler.restoreNamedQueue(queue)
+
+    val artworkGestures = dataStoreManager.getString("ios_artwork_gestures").map { it != "false" }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    fun setArtworkGestures(enabled: Boolean) {
+        viewModelScope.launch { dataStoreManager.putString("ios_artwork_gestures", enabled.toString()) }
+    }
+
     val playerHaptics = dataStoreManager.getString(PLAYER_HAPTICS_KEY).map { it != "false" }
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
@@ -1319,6 +1391,15 @@ class SharedViewModel(
     }
 
     /** [from] names the album or playlist the tracks came from: shuffle keeps such a block together. */
+    fun sharePlaylistFile(title: String, tracks: List<Track>, format: PlaylistExportFormat) {
+        viewModelScope.launch {
+            val bytes = withContext(Dispatchers.Default) { exportPlaylist(title, tracks, format).encodeToByteArray() }
+            if (!shareDocument("${title.take(65)}.${format.extension}", bytes)) {
+                makeToast(getString(Res.string.error))
+            }
+        }
+    }
+
     fun playListNext(
         listTrack: List<Track>,
         from: String? = null,

@@ -1,5 +1,15 @@
 package com.simohypers.limusic.viewModel
 
+import com.simohypers.limusic.domain.library.LibraryOrganization
+import com.simohypers.limusic.domain.library.PlaylistFolder
+import com.simohypers.limusic.domain.library.SmartPlaylist
+import com.simohypers.limusic.domain.library.readLibraryOrganization
+import com.simohypers.limusic.domain.library.LIBRARY_ORGANIZATION_KEY
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.simohypers.limusic.domain.data.entities.NotificationEntity
 import androidx.lifecycle.viewModelScope
 import com.simohypers.limusic.common.Config
@@ -389,6 +399,60 @@ class LibraryViewModel(
     }
 
     // ponytail: the queue is the songs loaded so far; it does not page further on its own.
+    private val organizationWrite = Mutex()
+    val organization = dataStoreManager.getString(LIBRARY_ORGANIZATION_KEY).map(::readLibraryOrganization)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryOrganization())
+
+    private fun updateOrganization(edit: (LibraryOrganization) -> LibraryOrganization) {
+        viewModelScope.launch {
+            organizationWrite.withLock {
+                val current = readLibraryOrganization(dataStoreManager.getString(LIBRARY_ORGANIZATION_KEY).first())
+                val updated = Json.encodeToString(edit(current))
+                if (updated.length <= 300_000) dataStoreManager.putString(LIBRARY_ORGANIZATION_KEY, updated)
+            }
+        }
+    }
+
+    fun saveFolder(id: Long?, title: String) = updateOrganization { current ->
+        val name = title.trim().take(80)
+        when {
+            name.isBlank() || current.folders.any { it.id != id && it.name.equals(name, true) } -> current
+            id != null -> current.copy(folders = current.folders.map { if (it.id == id) it.copy(name = name) else it })
+            current.folders.size >= 50 -> current
+            else -> current.copy(folders = current.folders + PlaylistFolder((current.folders.maxOfOrNull { it.id } ?: 0) + 1, name))
+        }
+    }
+
+    fun moveFolder(id: Long, direction: Int) = updateOrganization { it.reorderFolder(id, direction) }
+
+    fun deleteFolder(id: Long) = updateOrganization { value -> value.copy(folders = value.folders.filterNot { it.id == id }) }
+
+    fun movePlaylist(key: String, folder: Long?) = updateOrganization { it.movePlaylist(key, folder) }
+
+    fun saveSmartPlaylist(list: SmartPlaylist) = updateOrganization { settings ->
+        if (!list.isValid() || settings.smartPlaylists.any { it.id != list.id && it.name.equals(list.name, true) }) settings
+        else if (list.id > 0) settings.copy(smartPlaylists = settings.smartPlaylists.map { if (it.id == list.id) list else it })
+        else if (settings.smartPlaylists.size >= 24) settings
+        else settings.copy(smartPlaylists = settings.smartPlaylists + list.copy(id = (settings.smartPlaylists.maxOfOrNull { it.id } ?: 0) + 1))
+    }
+
+    fun deleteSmartPlaylist(id: Long) = updateOrganization { value ->
+        value.copy(smartPlaylists = value.smartPlaylists.filterNot { it.id == id })
+    }
+
+    suspend fun previewSmartPlaylist(list: SmartPlaylist) = withContext(Dispatchers.Default) {
+        list.evaluate(songRepository.getAllSongs(10_000).first()).map { it.toTrack() }
+    }
+
+    fun playSmartPlaylist(list: SmartPlaylist) {
+        viewModelScope.launch {
+            val matches = previewSmartPlaylist(list)
+            val first = matches.firstOrNull() ?: return@launch
+            setQueueData(QueueData.Data(listTracks = matches, firstPlayedTrack = first, playlistName = list.name))
+            loadMediaItem(first, Config.PLAYLIST_CLICK, 0)
+        }
+    }
+
     fun playSong(videoId: String) {
         val list = _songs.value.data ?: return
         val track = list.find { it.videoId == videoId } ?: return

@@ -1,5 +1,8 @@
 package com.simohypers.limusic.ui.component
 
+import com.simohypers.limusic.Platform
+import com.simohypers.limusic.getPlatform
+import com.simohypers.limusic.domain.data.model.importdata.PlaylistExportFormat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
@@ -127,6 +130,11 @@ fun PlaylistMenu(
             onPlay = { viewModel.afterLoad { viewModel.onUIEvent(PlaylistUIEvent.PlayAll) } },
             onShufflePlay = { viewModel.afterLoad { viewModel.onUIEvent(PlaylistUIEvent.Shuffle) } },
             onSelectTracks = onSelectTracks,
+            onExport = if (getPlatform() == Platform.iOS) {
+                { format: PlaylistExportFormat ->
+                    viewModel.getFullTracks { sharedViewModel.sharePlaylistFile(data.title, it, format) }
+                }
+            } else null,
         )
     }
     // Opens once the playlist is in: the sheet starts from its real description and privacy.
@@ -277,6 +285,11 @@ fun LocalPlaylistMenu(
             onPlay = { viewModel.onUIEvent(LocalPlaylistUIEvent.PlayClick) },
             onShufflePlay = { viewModel.onUIEvent(LocalPlaylistUIEvent.ShuffleClick) },
             onSelectTracks = onSelectTracks,
+            onExport = if (getPlatform() == Platform.iOS) {
+                { format: PlaylistExportFormat ->
+                    viewModel.withFullTracks { sharedViewModel.sharePlaylistFile(uiState.title, it, format) }
+                }
+            } else null,
         )
     }
     if (editing) {

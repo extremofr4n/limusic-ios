@@ -267,7 +267,8 @@ private fun ClassicLayout(
                 .fillMaxSize()
                 // Seen after the children: a gesture none of whose moves was taken is a tap (a lyric
                 // line seeking counts), one whose moves were taken was a scroll or the sheet.
-                .pointerInput(Unit) {
+                .pointerInput(state.artworkGestures) {
+                    if (!state.artworkGestures) return@pointerInput
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
                         var dragged = false
@@ -418,7 +419,7 @@ private fun CoverPager(
         contentPadding = PaddingValues(horizontal = gutter, vertical = COVER_GAP),
         // At least the gutter, so a neighbour never peeks in at rest.
         pageSpacing = gutter,
-        userScrollEnabled = !isRepeatOne && state.artworkQueue.isNotEmpty(),
+        userScrollEnabled = state.artworkGestures && !isRepeatOne && state.artworkQueue.isNotEmpty(),
         key = { index -> artworkPageKey("artwork", state.artworkQueue, index) },
     ) { page ->
         if (page == state.currentOrderIndex) {
@@ -690,6 +691,8 @@ private fun CurrentArtwork(
             state.controllerState.isLiked,
             onLike = { actions.onUIEvent(UIEvent.ToggleLike) },
             onLongPress = actions.onShowMoreSheet,
+                            allowArtworkGestures = state.artworkGestures,
+                            feedbackEnabled = state.artworkHaptics,
         ),
         contentAlignment = Alignment.Center,
     ) {
@@ -866,6 +869,8 @@ internal fun CoverThumb(
                     state.controllerState.isLiked,
                     onLike = { actions.onUIEvent(UIEvent.ToggleLike) },
                     onLongPress = actions.onShowMoreSheet,
+                            allowArtworkGestures = state.artworkGestures,
+                            feedbackEnabled = state.artworkHaptics,
                 ),
     )
 }

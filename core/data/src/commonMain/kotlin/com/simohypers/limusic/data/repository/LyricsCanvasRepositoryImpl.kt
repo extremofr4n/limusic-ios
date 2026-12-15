@@ -2,6 +2,8 @@
 
 package com.simohypers.limusic.data.repository
 
+import com.simohypers.limusic.domain.data.entities.TranslatedLyricsEntity
+import com.simohypers.limusic.common.Connectivity
 import com.simohypers.limusic.domain.data.model.browse.artist.sameArtistName
 import com.simohypers.limusic.data.db.datasource.LocalDataSource
 import com.simohypers.limusic.data.mapping.toLyrics
@@ -83,6 +85,12 @@ internal class LyricsCanvasRepositoryImpl(
 
     override fun getSavedLyrics(videoId: String): Flow<LyricsEntity?> = flow { emit(localDataSource.getSavedLyrics(videoId)) }.flowOn(Dispatchers.IO)
 
+    override suspend fun savedTranslation(videoId: String, fingerprint: String): TranslatedLyricsEntity? =
+        withContext(Dispatchers.IO) { localDataSource.getTranslatedLyrics(videoId, fingerprint) }
+
+    override suspend fun saveTranslation(lyrics: TranslatedLyricsEntity) =
+        withContext(Dispatchers.IO) { localDataSource.insertTranslatedLyrics(lyrics) }
+
     override suspend fun insertLyrics(lyricsEntity: LyricsEntity) =
         withContext(Dispatchers.IO) {
             localDataSource.insertLyrics(lyricsEntity)
@@ -100,6 +108,11 @@ internal class LyricsCanvasRepositoryImpl(
         withContext(Dispatchers.IO) {
             val now = Clock.System.now().epochSeconds
             val cached = localDataSource.getSavedLyrics(videoId)
+            // Past versions kept lyric rows without a source timestamp. They can still be
+            // displayed offline, with the original timings and offsets.
+            if (!Connectivity.state.value.hasNetwork) {
+                return@withContext cached?.takeUnless { it.error || it.lines.isNullOrEmpty() }
+            }
             // A music video's row counts only when it is its own; one cached before its song was
             // known is passed over.
             val kept = song == null || cached?.keptOnVideo == true

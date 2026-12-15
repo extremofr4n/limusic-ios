@@ -1,5 +1,11 @@
 package com.simohypers.limusic.viewModel
 
+import com.simohypers.limusic.common.Connectivity
+import com.simohypers.limusic.domain.utils.toTrack
+import com.simohypers.limusic.domain.data.model.browse.album.Track
+import kotlinx.coroutines.delay
+import limusic.composeapp.generated.resources.search_downloaded
+import limusic.composeapp.generated.resources.search_library
 import androidx.lifecycle.viewModelScope
 import com.simohypers.limusic.common.SELECTED_LANGUAGE
 import com.simohypers.limusic.domain.data.entities.SearchHistory
@@ -51,6 +57,7 @@ import limusic.composeapp.generated.resources.videos
 // State cho tìm kiếm
 data class SearchScreenState(
     val searchType: SearchType = SearchType.ALL,
+    val localTracks: List<Track> = emptyList(),
     /** YouTube's top result, its own line and up to three of its songs (All only). */
     val top: SearchResultType? = null,
     val topSubtitle: String = "",
@@ -74,10 +81,16 @@ enum class SearchType {
     ARTISTS,
     PLAYLISTS,
     PODCASTS,
+    LIBRARY,
+    DOWNLOADED;
+
+    val local: Boolean get() = this == LIBRARY || this == DOWNLOADED
 }
 
 fun SearchType.toStringRes(): StringResource =
     when (this) {
+        SearchType.LIBRARY -> Res.string.search_library
+        SearchType.DOWNLOADED -> Res.string.search_downloaded
         SearchType.ALL -> Res.string.all
         SearchType.SONGS -> Res.string.songs
         SearchType.VIDEOS -> Res.string.videos
@@ -171,7 +184,6 @@ class SearchViewModel(
                 if (values.isNotEmpty()) {
                     values.toQueryList().reversed().let { list ->
                         _searchHistory.value = list
-                        log("Search history updated: $list")
                     }
                 } else {
                     _searchHistory.value = emptyList()
@@ -183,10 +195,7 @@ class SearchViewModel(
 
     fun insertSearchHistory(query: String) {
         viewModelScope.launch {
-            searchRepository.insertSearchHistory(SearchHistory(query = query)).collectLatest {
-                Logger.d(tag, "Inserted search history: $query, $it")
-                getSearchHistory()
-            }
+            searchRepository.insertSearchHistory(SearchHistory(query = query)).first()
         }
     }
 
@@ -214,6 +223,20 @@ class SearchViewModel(
      * songs and videos searches, in parallel, three requests in all. The other chips fetch their
      * own list when opened (see [setSearchType]); the chip stays where it was, like desktop.
      */
+    private fun searchLocal(query: String, type: SearchType) {
+        searchJob = viewModelScope.launch {
+            try {
+                val tracks = songRepository.findLocalTracks(query, downloadedOnly = type == SearchType.DOWNLOADED)
+                _searchScreenState.update { it.copy(localTracks = tracks.map { song -> song.toTrack() }) }
+                _searchScreenUIState.value = SearchScreenUIState.Success
+            } catch (cancelled: kotlin.coroutines.cancellation.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _searchScreenUIState.value = SearchScreenUIState.Error
+            }
+        }
+    }
+
     fun search(query: String) {
         this.query = query
         // A newer search supersedes one still in flight.
@@ -221,6 +244,15 @@ class SearchViewModel(
         cardsJob?.cancel()
         loaded.clear()
         _searchScreenUIState.value = SearchScreenUIState.Loading
+        var type = _searchScreenState.value.searchType
+        if (!Connectivity.state.value.hasNetwork && !type.local) {
+            type = SearchType.LIBRARY
+            _searchScreenState.update { it.copy(searchType = type) }
+        }
+        if (type.local) {
+            searchLocal(query, type)
+            return
+        }
         searchJob =
             viewModelScope.launch {
                 val all = async { searchRepository.getSearchDataAll(query).lastOrNull() }
@@ -253,7 +285,12 @@ class SearchViewModel(
     }
 
     fun setSearchType(searchType: SearchType) {
+        val prior = _searchScreenState.value.searchType
         _searchScreenState.update { it.copy(searchType = searchType) }
+        if (query.isNotBlank() && (prior.local || searchType.local)) {
+            search(query)
+            return
+        }
         // The search in flight opens whichever chip is current when it lands.
         if (searchJob?.isActive == true) return
         cardsJob?.cancel()
@@ -325,28 +362,28 @@ class SearchViewModel(
         }
     }
 
-    fun suggestQuery(query: String) {
-        viewModelScope.launch {
-            searchRepository.getSuggestQuery(query).collect { values ->
-                when (values) {
-                    is Resource.Success -> {
-                        values.data?.let { suggestData ->
-                            _searchScreenState.update { state ->
-                                state.copy(
-                                    suggestQueries = suggestData.queries,
-                                    suggestYTItems = suggestData.recommendedItems,
-                                )
-                            }
-                        }
-                    }
+    private var suggestionJob: Job? = null
+    private val suggestions = linkedMapOf<String, Pair<List<String>, List<SearchResultType>>>()
 
-                    is Resource.Error -> {
-                        // Không cần xử lý lỗi đặc biệt cho gợi ý
-                        log("Error fetching suggest queries: ${values.message}", LogLevel.ERROR)
+    fun suggestQuery(query: String) {
+        suggestionJob?.cancel()
+        _searchScreenState.update { it.copy(suggestQueries = emptyList(), suggestYTItems = emptyList()) }
+        if (query.isBlank() || !Connectivity.state.value.hasNetwork) return
+        suggestions[query]?.let { (queries, items) ->
+            _searchScreenState.update { it.copy(suggestQueries = queries, suggestYTItems = items) }
+            return
+        }
+        suggestionJob = viewModelScope.launch {
+            delay(300)
+            searchRepository.getSuggestQuery(query).collect { result ->
+                if (result is Resource.Success) result.data?.let { values ->
+                    if (suggestions.size >= 24) suggestions.remove(suggestions.keys.first())
+                    suggestions[query] = values.queries to values.recommendedItems
+                    _searchScreenState.update {
+                        it.copy(suggestQueries = values.queries, suggestYTItems = values.recommendedItems)
                     }
                 }
             }
         }
     }
-
 }

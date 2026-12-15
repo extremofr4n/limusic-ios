@@ -1,5 +1,9 @@
 package com.simohypers.limusic.ui.component
 
+import com.simohypers.limusic.domain.data.model.importdata.PlaylistExportFormat
+import limusic.composeapp.generated.resources.playlist_export_csv
+import limusic.composeapp.generated.resources.playlist_export_m3u
+import limusic.composeapp.generated.resources.playlist_export_json
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.datetime.TimeZone
@@ -1898,6 +1902,7 @@ fun PlaylistBottomSheet(
     onShufflePlay: () -> Unit,
     // Only from the page itself: a Home shortcut's menu has no rows to pick.
     onSelectTracks: (() -> Unit)? = null,
+    onExport: ((PlaylistExportFormat) -> Unit)? = null,
 ) {
     AppThemeContent {
         val coroutineScope = rememberCoroutineScope()
@@ -1943,6 +1948,7 @@ fun PlaylistBottomSheet(
                         ActionButton(icon = LimusicIcons.Sensors, text = Res.string.start_radio) { run(onStartRadio) }
                     }
                     ActionButton(icon = LimusicIcons.PlaylistAdd, text = Res.string.save_to_playlist) { run(onSaveToPlaylist) }
+                    if (onExport != null) PlaylistExportActions(onExport)
                     if (onSelectTracks != null) {
                         ActionButton(icon = LimusicIcons.SelectAll, text = Res.string.select_tracks) { run(onSelectTracks) }
                     }
@@ -2005,12 +2011,14 @@ fun LocalPlaylistBottomSheet(
     onPlay: () -> Unit,
     onShufflePlay: () -> Unit,
     onSelectTracks: (() -> Unit)? = null,
+    onExport: ((PlaylistExportFormat) -> Unit)? = null,
 ) {
     MenuSheet(onDismiss) { run ->
         PlayActionRow(onPlay = { run(onPlay) }, onShufflePlay = { run(onShufflePlay) })
         ActionButton(icon = LimusicIcons.PlayCircle, text = Res.string.play_next) { run(onPlayNext) }
         ActionButton(icon = LimusicIcons.QueueMusic, text = Res.string.add_to_queue) { run(onAddToQueue) }
         ActionButton(icon = LimusicIcons.PlaylistAdd, text = Res.string.save_to_playlist) { run(onSaveToPlaylist) }
+        if (onExport != null) PlaylistExportActions(onExport)
         if (onSelectTracks != null) {
             ActionButton(icon = LimusicIcons.SelectAll, text = Res.string.select_tracks) { run(onSelectTracks) }
         }
@@ -2141,6 +2149,13 @@ fun CollectionDownloadSheet(
             ) { if (armed) run(onRemove) else armed = true }
         }
     }
+}
+
+@Composable
+private fun PlaylistExportActions(onExport: (PlaylistExportFormat) -> Unit) {
+    ActionButton(icon = LimusicIcons.Download, text = Res.string.playlist_export_json) { onExport(PlaylistExportFormat.JSON) }
+    ActionButton(icon = LimusicIcons.Download, text = Res.string.playlist_export_m3u) { onExport(PlaylistExportFormat.M3U) }
+    ActionButton(icon = LimusicIcons.Download, text = Res.string.playlist_export_csv) { onExport(PlaylistExportFormat.CSV) }
 }
 
 /** The ⋮ menus' frame: the card on the menu colour, a handle, then the rows. [content]'s run does an action, then closes. */

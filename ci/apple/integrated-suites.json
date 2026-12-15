@@ -8,7 +8,7 @@
       "OfflineRecoveryTest": 9,
       "OfflineRestorationControllerTest": 5,
       "OfflineTransferPolicyTest": 7,
-      "LinearAudioFadeTest": 4
+      "LinearAudioFadeTest": 6
     }
   },
   "airplay": {

@@ -494,7 +494,7 @@ private fun ImmersiveMainView(
             state = state.artworkPagerState,
             modifier = Modifier.fillMaxSize(),
             beyondViewportPageCount = 1,
-            userScrollEnabled = !isRepeatOne && state.artworkQueue.isNotEmpty(),
+            userScrollEnabled = state.artworkGestures && !isRepeatOne && state.artworkQueue.isNotEmpty(),
             key = { idx -> artworkPageKey("immersiveArtwork", state.artworkQueue, idx) },
         ) { page ->
             ImmersiveArtworkPage(
@@ -1117,6 +1117,8 @@ private fun ImmersiveArtworkPage(
                                     onLike = { actions.onUIEvent(UIEvent.ToggleLike) },
                                     onTap = onToggleVideoOverlay,
                                     onLongPress = actions.onShowMoreSheet,
+                            allowArtworkGestures = state.artworkGestures,
+                            feedbackEnabled = state.artworkHaptics,
                                 ),
                     ) {
                         val ratio = state.videoAspectRatio
@@ -1288,6 +1290,8 @@ private fun ImmersiveArtworkPage(
                             onLike = { actions.onUIEvent(UIEvent.ToggleLike) },
                             onTap = if (fullscreenCanvas) actions.onToggleControls else null,
                             onLongPress = actions.onShowMoreSheet,
+                            allowArtworkGestures = state.artworkGestures,
+                            feedbackEnabled = state.artworkHaptics,
                         ),
                 )
             }

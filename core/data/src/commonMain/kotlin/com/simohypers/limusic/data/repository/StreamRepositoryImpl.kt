@@ -1,5 +1,7 @@
 package com.simohypers.limusic.data.repository
 
+import com.simohypers.limusic.common.Connectivity
+import com.simohypers.limusic.common.IOS_CELLULAR_QUALITY
 import com.simohypers.limusic.common.ITAG
 import com.simohypers.limusic.common.MERGING_DATA_TYPE
 import com.simohypers.limusic.common.QUALITY
@@ -87,7 +89,10 @@ internal class StreamRepositoryImpl(
                 if (isDownloading) {
                     QUALITY.itagOf(dataStoreManager.downloadQuality.first())
                 } else {
-                    STREAM_QUALITY.itagOf(dataStoreManager.quality.first())
+                    val cellular = if (!playsWebmOpus && !isVideo && Connectivity.state.value.cellular) {
+                        dataStoreManager.getString(IOS_CELLULAR_QUALITY).first()?.takeIf { it.isNotBlank() }
+                    } else null
+                    STREAM_QUALITY.itagOf(cellular ?: dataStoreManager.quality.first())
                 }
             val videoItag =
                 if (offlineAudio) {

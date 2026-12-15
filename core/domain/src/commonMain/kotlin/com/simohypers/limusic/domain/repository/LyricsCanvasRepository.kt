@@ -1,5 +1,6 @@
 package com.simohypers.limusic.domain.repository
 
+import com.simohypers.limusic.domain.data.entities.TranslatedLyricsEntity
 import com.simohypers.limusic.domain.data.entities.LyricsEntity
 import com.simohypers.limusic.domain.data.model.browse.album.Track
 import com.simohypers.limusic.domain.data.model.lyrics.LimusicException
@@ -12,6 +13,10 @@ import kotlinx.coroutines.flow.Flow
 
 interface LyricsCanvasRepository {
     fun getSavedLyrics(videoId: String): Flow<LyricsEntity?>
+
+    suspend fun savedTranslation(videoId: String, fingerprint: String): TranslatedLyricsEntity?
+
+    suspend fun saveTranslation(lyrics: TranslatedLyricsEntity)
 
     suspend fun insertLyrics(lyricsEntity: LyricsEntity)
 

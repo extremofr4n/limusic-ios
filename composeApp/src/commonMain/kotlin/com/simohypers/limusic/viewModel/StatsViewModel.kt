@@ -1,5 +1,11 @@
 package com.simohypers.limusic.viewModel
 
+import com.simohypers.limusic.domain.utils.YearlyRecap
+import com.simohypers.limusic.domain.utils.calendarYearBounds
+import com.simohypers.limusic.domain.utils.yearlyRecap
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.lifecycle.viewModelScope
 import com.simohypers.limusic.common.Config
 import com.simohypers.limusic.domain.data.model.browse.album.Track
@@ -60,6 +66,23 @@ class StatsViewModel(
                 StatsUi(r, stats, ids.mapNotNull { rows[it]?.toTrack() })
             }.flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val recap = MutableStateFlow<YearlyRecap?>(null)
+    private var recapJob: Job? = null
+
+    fun loadRecap(year: Int) {
+        recapJob?.cancel()
+        recap.value = null
+        recapJob = viewModelScope.launch {
+            recap.value = withContext(Dispatchers.Default) {
+                val zone = TimeZone.currentSystemDefault()
+                val now = Clock.System.now()
+                val (start, end) = calendarYearBounds(year, zone)
+                yearlyRecap(year, zone, songRepository.listenTimes().first(),
+                    songRepository.getSongPlaysSince(start, minOf(end, now.epochSeconds)), now)
+            }
+        }
+    }
 
     fun setRange(range: StatsRange) {
         lastRange = range

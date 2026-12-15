@@ -112,8 +112,11 @@ fun Modifier.doubleTapToLike(
     onLike: () -> Unit,
     onTap: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
+    allowArtworkGestures: Boolean = true,
+    feedbackEnabled: Boolean = true,
 ): Modifier {
     val scope = rememberCoroutineScope()
+    if (!allowArtworkGestures && onTap == null) return this
     val heart = rememberVectorPainter(LimusicIcons.Favorite)
     val starPath = remember { buildUnitStarPath() }
     val burst = rememberHeartBurstState()
@@ -125,19 +128,19 @@ fun Modifier.doubleTapToLike(
     val haptics = LocalHapticFeedback.current
 
     return this
-        .pointerInput(onTap != null, onLongPress != null) {
+        .pointerInput(onTap != null, onLongPress != null, allowArtworkGestures, feedbackEnabled) {
             detectTapGestures(
                 onTap = if (onTap != null) ({ latestOnTap?.invoke() }) else null,
                 onLongPress =
-                    if (onLongPress != null) {
+                    if (allowArtworkGestures && onLongPress != null) {
                         {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (feedbackEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             latestOnLongPress?.invoke()
                         }
                     } else {
                         null
                     },
-                onDoubleTap = {
+                onDoubleTap = if (allowArtworkGestures) ({
                     if (!latestLiked) latestOnLike()
                     burst.fire()
                     // snapTo cancels a pop still running, so a quick second double tap restarts it.
@@ -145,7 +148,7 @@ fun Modifier.doubleTapToLike(
                         pop.snapTo(0f)
                         pop.animateTo(1f, tween(POP_MS, easing = LinearEasing))
                     }
-                },
+                }) else null,
             )
         }.drawWithContent {
             drawContent()

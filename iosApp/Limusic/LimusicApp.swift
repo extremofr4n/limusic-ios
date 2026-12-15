@@ -52,6 +52,7 @@ struct ComposeRoot: UIViewControllerRepresentable {
         if #available(iOS 18.0, *) {
             NativeLyricsTranslationKt.installLyricsTranslator(host: OnDeviceLyricsTranslator.shared)
         }
+        NativeAudioEffectsKt.installNativeSignalAnalyzer(analyzer: NativeSignalHost.shared)
         NativeAudioEffectsKt.installNativeEqualizer(renderer: NativeEqualizerHost.shared)
         context.coordinator.widgetToken = NowPlayingBridgeKt.setNowPlayingWidgetObserver(observer: WidgetSnapshotPublisher.shared)
         return MainViewControllerKt.MainViewController()
@@ -94,7 +95,8 @@ private final class PlaybackReachability {
 
     private init() {
         monitor.pathUpdateHandler = { path in
-            MainViewControllerKt.updateNativeConnectivity(hasNetwork: path.status == .satisfied)
+            MainViewControllerKt.updateNativeConnectivity(hasNetwork: path.status == .satisfied,
+                                                           cellular: path.usesInterfaceType(.cellular))
         }
         monitor.start(queue: DispatchQueue(label: "Limusic network reachability", qos: .utility))
     }

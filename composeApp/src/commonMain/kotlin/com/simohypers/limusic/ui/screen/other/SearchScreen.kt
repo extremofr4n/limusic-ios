@@ -302,14 +302,12 @@ fun SearchScreen(
         resultsState.requestScrollToItem(0)
     }
 
-    LaunchedEffect(searchText) {
+    LaunchedEffect(searchText, isFocused) {
         if (isFocused) {
             isSearchSubmitted = false
             isExpanded = true
         }
-        if (searchText.isNotEmpty() && isFocused) {
-            searchViewModel.suggestQuery(searchText)
-        }
+        searchViewModel.suggestQuery(if (isFocused) searchText else "")
     }
 
     LaunchedEffect(isSearchSubmitted) {

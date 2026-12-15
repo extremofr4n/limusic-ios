@@ -64,6 +64,8 @@ interface SongRepository {
     /** Every song a downloaded playlist, album or local playlist holds. */
     suspend fun keptVideoIds(): Set<String>
 
+    suspend fun findLocalTracks(query: String, downloadedOnly: Boolean): List<SongEntity>
+
     fun downloadCount(videoIds: List<String>): Flow<DownloadCount>
 
     fun downloadedVideoIds(): Flow<Set<String>>
@@ -123,7 +125,7 @@ interface SongRepository {
     fun listenTimes(): Flow<List<ListenTime>>
 
     /** Each song's plays from [since] (unix secs) on, for the stats page. */
-    suspend fun getSongPlaysSince(since: Long): List<SongPlays>
+    suspend fun getSongPlaysSince(since: Long, until: Long = Long.MAX_VALUE): List<SongPlays>
 
     suspend fun resetTotalPlayTime(videoId: String)
 

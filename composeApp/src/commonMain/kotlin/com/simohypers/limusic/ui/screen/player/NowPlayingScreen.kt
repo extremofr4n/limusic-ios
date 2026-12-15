@@ -723,8 +723,12 @@ fun NowPlayingScreenContent(
     // ponytail: one height for all three styles, scaled by the font size because their controls
     // grow with it and the cover takes the cut. Raise it if a style still overflows.
     val isShort = getScreenSizeInfo().hDP < SHORT_WINDOW_DP * LocalDensity.current.fontScale
+    val artworkGestures by sharedViewModel.artworkGestures.collectAsStateWithLifecycle()
+    val artworkHaptics by sharedViewModel.playerHaptics.collectAsStateWithLifecycle()
     val state =
         NowPlayingContentState(
+            artworkGestures = artworkGestures,
+            artworkHaptics = artworkHaptics,
             screenData = screenDataState,
             controllerState = controllerState,
             timelineState = timelineState,

@@ -1,5 +1,18 @@
 package com.simohypers.limusic.ui.component
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import com.simohypers.limusic.viewModel.SharedViewModel
+import limusic.composeapp.generated.resources.named_queues
+import limusic.composeapp.generated.resources.named_queue_name
+import limusic.composeapp.generated.resources.named_queue_save
+import limusic.composeapp.generated.resources.named_queue_restore
+import limusic.composeapp.generated.resources.named_queue_delete
+import limusic.composeapp.generated.resources.named_queue_to_playlist
+import limusic.composeapp.generated.resources.close
+import limusic.composeapp.generated.resources.cancel
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
@@ -660,7 +673,16 @@ internal fun QueueActions(musicServiceHandler: MediaPlayerHandler = koinInject()
     val prevTrack = queueData?.data?.prevTrack
     // Only what was added by hand: Play next and Add to queue, not the playlist.
     val canClear = !musicServiceHandler.followingRoom && queued > 0
-    if (prevTrack == null && !canClear) return
+    val showSaved = !musicServiceHandler.followingRoom
+    if (prevTrack == null && !canClear && !showSaved) return
+    val shared: SharedViewModel = koinInject()
+    var saved by remember { mutableStateOf(false) }
+    var toPlaylist by remember { mutableStateOf<List<Track>?>(null) }
+    if (saved) {
+        NamedQueuesDialog(shared, items.isNotEmpty(), onDismiss = { saved = false },
+            onConvert = { toPlaylist = it })
+    }
+    toPlaylist?.let { SaveTracksSheet(it, onDismiss = { toPlaylist = null }) }
     val colors = rememberSurfaceDarkColors()
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
         // Clicking a song throws the queue away; the one just played is in the queue kept.
@@ -677,6 +699,9 @@ internal fun QueueActions(musicServiceHandler: MediaPlayerHandler = koinInject()
                 )
             }
         }
+        if (showSaved) {
+            TextButton(onClick = { saved = true }) { Text(stringResource(Res.string.named_queues)) }
+        }
         Spacer(Modifier.weight(1f))
         if (canClear) {
             TextButton(onClick = musicServiceHandler::clearQueued) {
@@ -684,6 +709,51 @@ internal fun QueueActions(musicServiceHandler: MediaPlayerHandler = koinInject()
             }
         }
     }
+}
+
+@Composable
+private fun NamedQueuesDialog(
+    shared: SharedViewModel,
+    canSave: Boolean,
+    onDismiss: () -> Unit,
+    onConvert: (List<Track>) -> Unit,
+) {
+    val queues by shared.namedQueues.collectAsStateWithLifecycle()
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(Res.string.named_queues)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (canSave) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it.take(80) },
+                        label = { Text(stringResource(Res.string.named_queue_name)) },
+                        singleLine = true,
+                    )
+                    TextButton(
+                        enabled = name.isNotBlank() && queues.size < 12 && queues.none { it.name.equals(name.trim(), true) },
+                        onClick = { shared.saveNamedQueue(name); name = "" },
+                    ) { Text(stringResource(Res.string.named_queue_save)) }
+                }
+                for (queue in queues) {
+                    Text(queue.name, style = typo().labelLarge)
+                    TextButton(onClick = {
+                        if (shared.restoreNamedQueue(queue)) onDismiss()
+                    }) { Text(stringResource(Res.string.named_queue_restore)) }
+                    TextButton(onClick = {
+                        onDismiss()
+                        onConvert(queue.tracks)
+                    }) { Text(stringResource(Res.string.named_queue_to_playlist)) }
+                    TextButton(onClick = { shared.deleteNamedQueue(queue.name) }) {
+                        Text(stringResource(Res.string.named_queue_delete))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(Res.string.close)) } },
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)

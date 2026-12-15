@@ -22,6 +22,8 @@ final class WidgetSnapshotPublisher: NSObject, NowPlayingWidgetObserver {
     private var lastArtist: String?
     private var lastImage: UIImage?
     private var lastPlaying = false
+    private var lastPosition: Double?
+    private var lastRate: Double?
     private var lastWrite = Date.distantPast
     private var artworkDate: Date?
     private var reloadGate = WidgetReloadGate()
@@ -46,7 +48,7 @@ final class WidgetSnapshotPublisher: NSObject, NowPlayingWidgetObserver {
             self.saveScheduled = false
             self.inputLock.unlock()
             if let input {
-                self.save(title: input.title, artist: input.artist, artwork: input.artwork, playing: input.playing)
+                self.save(input)
                 if #available(iOS 16.1, *) { self.publishActivity(input) }
             }
         }
@@ -66,10 +68,15 @@ final class WidgetSnapshotPublisher: NSObject, NowPlayingWidgetObserver {
         Task { @MainActor in PlaybackActivityPublisher.shared.submit(activity) }
     }
 
-    private func save(title: String?, artist: String?, artwork: UIImage?, playing: Bool) {
-        let now = Date()
+    private func save(_ input: Input) {
+        let (title, artist, artwork, playing) = (input.title, input.artist, input.artwork, input.playing)
+        let now = input.capturedAt
+        let observed = input.elapsed.isFinite ? input.elapsed : 0
+        let rate = input.rate.isFinite ? input.rate : 0
+        let predicted = (lastPosition ?? 0) + (lastPlaying ? now.timeIntervalSince(lastWrite) * (lastRate ?? 0) : 0)
+        let discontinuity = lastPosition != nil && abs(predicted - observed) > 10
         guard title != lastTitle || artist != lastArtist || artwork !== lastImage || playing != lastPlaying ||
-            now.timeIntervalSince(lastWrite) >= WidgetSnapshot.lifetime / 2 else { return }
+            lastRate != rate || discontinuity || now.timeIntervalSince(lastWrite) >= WidgetSnapshot.lifetime / 2 else { return }
         let files = FileManager.default
         guard let container = files.containerURL(forSecurityApplicationGroupIdentifier: WidgetSnapshot.group) else {
             return
@@ -79,7 +86,8 @@ final class WidgetSnapshotPublisher: NSObject, NowPlayingWidgetObserver {
 
         do {
             if let snapshot = WidgetSnapshot(title: title, artist: artist,
-                                             artwork: artwork.flatMap(thumbnail), playing: playing, date: now) {
+                                             artwork: artwork.flatMap(thumbnail), playing: playing, date: now,
+                                             position: observed, duration: input.duration, rate: rate) {
                 try files.createDirectory(at: folder, withIntermediateDirectories: true)
                 var values = URLResourceValues()
                 values.isExcludedFromBackup = true
@@ -101,6 +109,8 @@ final class WidgetSnapshotPublisher: NSObject, NowPlayingWidgetObserver {
         lastArtist = artist
         lastImage = artwork
         lastPlaying = playing
+        lastPosition = observed
+        lastRate = rate
         lastWrite = now
         requestReload(now: now)
     }

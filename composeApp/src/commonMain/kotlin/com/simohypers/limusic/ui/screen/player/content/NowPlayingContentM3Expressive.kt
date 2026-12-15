@@ -304,7 +304,7 @@ private fun NowPlayingM3ExpressiveLayout(
                             .height(screenInfo.hDP.dp)
                             .fillMaxWidth(),
                     beyondViewportPageCount = 1,
-                    userScrollEnabled = !isRepeatOne && state.artworkQueue.isNotEmpty(),
+                    userScrollEnabled = state.artworkGestures && !isRepeatOne && state.artworkQueue.isNotEmpty(),
                     key = { idx -> artworkPageKey("artwork", state.artworkQueue, idx) },
                 ) { page ->
                     ExpressiveArtworkCardPage(

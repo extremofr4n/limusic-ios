@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Ten-band curve, preamp and smoothing
-        run: python3 scripts/tests/test_equalizer_dsp.py -v
+        run: python3 -m unittest discover -s scripts/tests -p "test_*_dsp.py" -v
 
       - name: Sanitizer loop over extreme curves
         run: |

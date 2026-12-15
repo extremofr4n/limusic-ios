@@ -123,6 +123,7 @@ internal fun SearchScreenState.hasResults(): Boolean =
         SearchType.ALL ->
             top != null ||
                 listOf(searchSongsResult, searchVideosResult, searchAlbumsResult, searchArtistsResult, searchPlaylistsResult).any { it.isNotEmpty() }
+        SearchType.LIBRARY, SearchType.DOWNLOADED -> localTracks.isNotEmpty()
         SearchType.SONGS -> searchSongsResult.isNotEmpty()
         SearchType.VIDEOS -> searchVideosResult.isNotEmpty()
         SearchType.ALBUMS -> searchAlbumsResult.isNotEmpty()
@@ -135,6 +136,7 @@ internal fun SearchScreenState.hasResults(): Boolean =
 internal fun SearchScreenState.rowTracks(): List<Track> =
     when (searchType) {
         SearchType.ALL -> (topSongs + searchSongsResult.take(ALL_SONGS)).map { it.toTrack() }
+        SearchType.LIBRARY, SearchType.DOWNLOADED -> localTracks
         SearchType.SONGS -> searchSongsResult.map { it.toTrack() }
         SearchType.VIDEOS -> searchVideosResult.map { it.toTrack() }
         else -> emptyList()
@@ -257,6 +259,7 @@ internal fun LazyGridScope.searchResults(
             }
         }
 
+        SearchType.LIBRARY, SearchType.DOWNLOADED -> items(state.localTracks, span = { GridItemSpan(maxLineSpan) }) { songRow(it, Config.SONG_CLICK, RowPadding) }
         SearchType.SONGS -> items(state.searchSongsResult, span = { GridItemSpan(maxLineSpan) }) { songRow(it.toTrack(), Config.SONG_CLICK, RowPadding) }
 
         SearchType.VIDEOS -> items(state.searchVideosResult, span = { GridItemSpan(maxLineSpan) }) { songRow(it.toTrack(), Config.VIDEO_CLICK, RowPadding) }

@@ -177,7 +177,7 @@ fun LastfmSettingsScreen(
     val nowPlaying by sharedViewModel.nowPlayingState.collectAsStateWithLifecycle()
     val timeline by sharedViewModel.timeline.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current
-    val signedIn = user.isNotEmpty()
+    val signedIn = viewModel.lastfmAvailable && user.isNotEmpty()
     fun set(c: ScrobbleConfig) = viewModel.setLastfmConfig(c)
 
     val song = nowPlaying?.songEntity

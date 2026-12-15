@@ -1,0 +1,11 @@
+# Use only with a provisioning profile approved for com.apple.developer.carplay-audio.
+include: [project.yml]
+targets:
+  Limusic:
+    dependencies:
+      - sdk: CarPlay.framework
+    settings:
+      base:
+        INFOPLIST_FILE: .carplay/Info.plist
+        CODE_SIGN_ENTITLEMENTS: .carplay/Limusic.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) LIMUSIC_CARPLAY"

@@ -1,5 +1,6 @@
 package com.simohypers.limusic.data.mediaservice
 
+import com.simohypers.limusic.domain.mediaservice.SavedQueue
 import com.simohypers.limusic.domain.mediaservice.queue.twinPositionMs
 import com.simohypers.limusic.domain.mediaservice.queue.switchVersion
 import com.simohypers.limusic.domain.mediaservice.queue.learnTwin
@@ -1472,6 +1473,28 @@ internal class MediaServiceHandlerImpl(
     }
 
     override fun currentOrderIndex(): Int = q.current
+
+    override fun snapshotNamedQueue(name: String): SavedQueue? {
+        if (followingRoom) return null
+        return SavedQueue(name.trim(), q.items.toList(), q.current, player.contentPosition.coerceAtLeast(0),
+            player.repeatMode, q.shuffleOrig?.toList(), q.dynamic).takeIf(SavedQueue::isValid)
+    }
+
+    override fun restoreNamedQueue(queue: SavedQueue): Boolean {
+        if (followingRoom || !queue.isValid()) return false
+        generation++
+        resetQueue()
+        q.items = queue.tracks.toMutableList()
+        q.current = queue.current
+        q.sourceName = queue.name
+        q.shuffleOrig = queue.shuffleOrder?.toMutableList()
+        q.dynamic = q.shuffleOrig != null && queue.dynamicShuffle
+        playlistType = null
+        player.repeatMode = queue.repeatMode
+        sync(reload = true, startPositionMs = queue.positionMs, playWhenReady = false)
+        _simpleMediaState.value = SimpleMediaState.Progress(queue.positionMs)
+        return true
+    }
 
     override fun playRoomQueue(
         tracks: List<Track>,

@@ -129,6 +129,15 @@ private struct LockScreenNowPlayingView: View {
                         if let artist = entry.snapshot?.artist {
                             Text(artist).font(.caption).lineLimit(1).privacySensitive()
                         }
+                        if let snapshot = entry.snapshot, let position = snapshot.position, let duration = snapshot.duration {
+                            if snapshot.playing == true, let rate = snapshot.rate, rate > 0, rate <= 4 {
+                                let start = snapshot.date.addingTimeInterval(-position / rate)
+                                ProgressView(timerInterval: start...start.addingTimeInterval(duration / rate), countsDown: false)
+                                    .labelsHidden().privacySensitive()
+                            } else {
+                                ProgressView(value: position, total: duration).labelsHidden().privacySensitive()
+                            }
+                        }
                     }
                     Spacer(minLength: 0)
                     if #available(iOS 17.0, *), let playing = entry.snapshot?.playing {

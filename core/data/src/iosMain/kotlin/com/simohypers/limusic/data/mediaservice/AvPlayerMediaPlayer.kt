@@ -1,5 +1,16 @@
 package com.simohypers.limusic.data.mediaservice
 
+import com.simohypers.limusic.common.IOS_ALBUM_REPLAY_GAIN
+import com.simohypers.limusic.common.taggedReplayGain
+import com.simohypers.limusic.common.IOS_AUTOMIX
+import com.simohypers.limusic.common.measuredTrackGain
+import com.simohypers.limusic.common.silenceAwareFadeMs
+import com.simohypers.limusic.common.Connectivity
+import com.simohypers.limusic.common.IOS_CELLULAR_QUALITY
+import com.simohypers.limusic.common.ITAG
+import com.simohypers.limusic.common.STREAM_QUALITY
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.simohypers.limusic.common.MERGING_DATA_TYPE
 import com.simohypers.limusic.common.boundedAudioFadeMs
 import com.simohypers.limusic.common.linearAudioGains
@@ -172,6 +183,7 @@ private data class ResolvedStream(
     val expiresAt: LocalDateTime? = null,
     val fromFormatCache: Boolean = false,
     val loudnessDb: Float? = null,
+    val signal: SignalMeasurement? = null,
 )
 
 /**
@@ -226,6 +238,8 @@ internal class AvPlayerMediaPlayer(
     private var fadeEnabled = false
     private var continuousPlayback = true
     private var normalizeLoudness = false
+    private var autoMix = false
+    private var albumReplayGain = false
     private var loudnessTargetOffset = 0
     private var requestedFadeMs = 5_000
     private var skipAlbumFade = false
@@ -309,6 +323,9 @@ internal class AvPlayerMediaPlayer(
     private var _volume = 1f
     private var _playbackParameters = GenericPlaybackParameters.DEFAULT
 
+    private var preferredAudioItag: Int? = null
+    private val cacheRenditions = linkedMapOf<String, Pair<Int, String>>()
+
     init {
         // Playback, not ambient: otherwise the silent switch mutes the app, like Media3 does not.
         AVAudioSession.sharedInstance().setCategory(AVAudioSessionCategoryPlayback, error = null)
@@ -328,6 +345,19 @@ internal class AvPlayerMediaPlayer(
                 Triple(audio, video, cookie)
             }
                 .drop(1).collect { changeBoundaryPolicy() }
+        }
+        scope.launch {
+            combine(dataStoreManager.quality, dataStoreManager.getString(IOS_CELLULAR_QUALITY),
+                Connectivity.state.map { it.cellular }.distinctUntilChanged()) { wifi, cellular, onCellular ->
+                cellular?.takeIf { it.isNotBlank() }?.let {
+                    ITAG.aacTwinOf(STREAM_QUALITY.itagOf(if (onCellular) it else wifi))
+                }
+            }.distinctUntilChanged().collect { itag ->
+                if (preferredAudioItag != itag) {
+                    preferredAudioItag = itag
+                    if (fadeJob == null) changeBoundaryPolicy()
+                }
+            }
         }
         // AVPlayer's time observer stops firing when the time stops moving: exactly the state
         // the stall detector is looking for. Keep a timer that does not depend on playback.
@@ -363,6 +393,21 @@ internal class AvPlayerMediaPlayer(
                     changeBoundaryPolicy()
                     applyVolume()
                 }
+            }
+        }
+        scope.launch {
+            dataStoreManager.getString(IOS_AUTOMIX).collect {
+                val enabled = it == "true"
+                if (autoMix != enabled) {
+                    autoMix = enabled
+                    changeBoundaryPolicy()
+                }
+            }
+        }
+        scope.launch {
+            dataStoreManager.getString(IOS_ALBUM_REPLAY_GAIN).collect {
+                albumReplayGain = it == "true"
+                applyVolume()
             }
         }
         scope.launch { dataStoreManager.iosLoudnessTargetOffset.collect { loudnessTargetOffset = it; applyVolume() } }
@@ -972,7 +1017,7 @@ internal class AvPlayerMediaPlayer(
                         deck.effectsReady = true
                         logPlaybackStage("standby_eq_ready", "slot=${slot.index} elapsed_ms=${started.elapsedNow().inWholeMilliseconds}")
                         val active = playerItem
-                        if (canUseNativeQueue() && active != null && player.currentItem === active &&
+                        if (canUseNativeQueue(deck) && active != null && player.currentItem === active &&
                             player.canInsertItem(item, afterItem = active)
                         ) {
                             // Schedule on AVFoundation's queue without ever attaching this item to a
@@ -1102,8 +1147,8 @@ internal class AvPlayerMediaPlayer(
         invalidateWarmup()
     }
 
-    private fun canUseNativeQueue(): Boolean {
-        if (fadeEnabled || !continuousPlayback || normalizeLoudness || repeatMode == PlayerConstants.REPEAT_MODE_ONE) return false
+    private fun canUseNativeQueue(deck: Deck): Boolean {
+        if (fadeEnabled || adaptiveFade(deck) != null || !continuousPlayback || normalizeLoudness || repeatMode == PlayerConstants.REPEAT_MODE_ONE) return false
         val current = currentMediaItem ?: return false
         val stream = activeStream ?: return false
         val item = playerItem ?: return false
@@ -1129,9 +1174,18 @@ internal class AvPlayerMediaPlayer(
         val current = currentMediaItem ?: return false
         val currentStream = activeStream ?: return false
         val sameAlbum = current.mediaId in albumTrackIds && deck.slot.mediaId in albumTrackIds
-        return fadeEnabled && repeatMode != PlayerConstants.REPEAT_MODE_ONE &&
+        val adaptive = adaptiveFade(deck) != null
+        return (fadeEnabled || adaptive) && repeatMode != PlayerConstants.REPEAT_MODE_ONE &&
             !crossfadeSuppressed && canPrepare(current, currentStream) &&
-            !(skipAlbumFade && sameAlbum) && nextSlots().firstOrNull() == deck.slot
+            !((skipAlbumFade || autoMix) && sameAlbum) && nextSlots().firstOrNull() == deck.slot
+    }
+
+    private fun adaptiveFade(deck: Deck): Int? {
+        if (!autoMix || (currentMediaItem?.mediaId in albumTrackIds && deck.slot.mediaId in albumTrackIds)) return null
+        val outgoing = activeStream?.signal ?: return null
+        val incoming = deck.resolved.signal ?: return null
+        return silenceAwareFadeMs(incoming.leadingSeconds, outgoing.trailingSeconds,
+            kotlin.math.abs(outgoing.integratedLufs - incoming.integratedLufs)).toInt()
     }
 
     private fun updateFadePolicy() {
@@ -1147,7 +1201,7 @@ internal class AvPlayerMediaPlayer(
             while (prepared === deck && canFade(deck) && freshEnough(deck.resolved)) {
                 if (beginFade(deck)) return@launch
                 val speed = _playbackParameters.speed.coerceIn(0.25f, 4f)
-                val untilFadeMs = ((lastDuration - currentPosition) / speed - requestedFadeMs).toLong()
+                val untilFadeMs = ((lastDuration - currentPosition) / speed - (adaptiveFade(deck) ?: requestedFadeMs)).toLong()
                 delay(if (isPlaying) untilFadeMs.coerceIn(60L, 1_000L) else 400L)
             }
         }
@@ -1161,11 +1215,12 @@ internal class AvPlayerMediaPlayer(
         val outgoing = (lastDuration / speed).roundToLong()
         val incoming = (incomingSeconds * 1000 / speed).roundToLong()
         val remaining = ((lastDuration - currentPosition) / speed).roundToLong()
-        val length = boundedAudioFadeMs(requestedFadeMs, outgoing, incoming)
+        val adaptive = adaptiveFade(deck)
+        val length = boundedAudioFadeMs(adaptive ?: requestedFadeMs, outgoing, incoming)
         if (remaining !in 1L..length) return false
         deck.player.cancelPendingPrerolls()
         deck.item.preferredForwardBufferDuration = 0.0
-        logPlaybackStage("crossfade_attempt", "from=$index to=${deck.slot.index} remaining_ms=$remaining planned_ms=$length")
+        logPlaybackStage("crossfade_attempt", "from=$index to=${deck.slot.index} remaining_ms=$remaining planned_ms=$length strategy=${if (adaptive != null) "measured_boundaries" else "fixed"}")
         deck.player.playImmediatelyAtRate(speed)
         fadeJob = scope.launch {
             val start = deckPosition(deck)
@@ -1298,14 +1353,22 @@ internal class AvPlayerMediaPlayer(
             if (available) {
                 val storedLoudness = if (normalizeLoudness) streamRepository.getNewFormat(cacheKey).firstOrNull()?.loudnessDb else null
                 logPlaybackStage("local_candidate")
-                return ResolvedStream(url = "", durationMs = 0L, offlineId = videoId, loudnessDb = storedLoudness)
+                val signal = if (normalizeLoudness || autoMix) {
+                    withContext(Dispatchers.IO) { IosOfflineStore.signalMeasurement(videoId) }.also {
+                        if (it == null) IosSignalAnalysis.request(videoId)
+                    }
+                } else null
+                return ResolvedStream(url = "", durationMs = 0L, offlineId = videoId, loudnessDb = storedLoudness, signal = signal)
             }
         }
 
         val cached = streamRepository.getNewFormat(cacheKey).firstOrNull()
 
         val cachedUrl = if (isVideo) cached?.videoUrl else cached?.audioUrl
-        if (cached != null && cachedUrl != null) {
+        val selectedItag = if (isVideo) null else preferredAudioItag
+        val matchingQuality = selectedItag == null || cached?.itag == selectedItag ||
+            cacheRenditions[cacheKey] == (selectedItag to cachedUrl)
+        if (cached != null && cachedUrl != null && matchingQuality) {
             val cachedStream = ResolvedStream(
                 withoutRange(cachedUrl), cached.durationMs(), expiresAt = cached.expiredTime,
                 fromFormatCache = true, loudnessDb = cached.loudnessDb,
@@ -1333,6 +1396,10 @@ internal class AvPlayerMediaPlayer(
         // row holds the catalog length for the stream we just got. A live stream writes none, and
         // a row left by an earlier play is expired: neither may cap anything.
         val row = streamRepository.getNewFormat(cacheKey).firstOrNull()?.takeIf { it.expiredTime > now() }
+        if (selectedItag != null && selectedItag == preferredAudioItag && row?.audioUrl != null) {
+            if (cacheRenditions.size >= 24) cacheRenditions.remove(cacheRenditions.keys.first())
+            cacheRenditions[cacheKey] = selectedItag to requireNotNull(row.audioUrl)
+        }
         return ResolvedStream(withoutRange(fresh), row?.durationMs() ?: 0L, expiresAt = row?.expiredTime, loudnessDb = row?.loudnessDb)
     }
 
@@ -1961,8 +2028,13 @@ internal class AvPlayerMediaPlayer(
         }
     }
 
-    private fun normalizationGain(stream: ResolvedStream?): Float =
-        if (normalizeLoudness) playbackLoudnessGain(stream?.loudnessDb, loudnessTargetOffset) else 1f
+    private fun normalizationGain(stream: ResolvedStream?): Float {
+        if (!normalizeLoudness) return 1f
+        val signal = stream?.signal ?: return playbackLoudnessGain(stream?.loudnessDb, loudnessTargetOffset)
+        val tag = if (albumReplayGain) signal.albumGainDb ?: signal.trackGainDb else signal.trackGainDb
+        return tag?.let { taggedReplayGain(it, signal.samplePeak, loudnessTargetOffset) }
+            ?: measuredTrackGain(signal.integratedLufs, signal.samplePeak, -14.0 + loudnessTargetOffset)
+    }
 
     private companion object {
         const val SEEK_STEP_MS = 10_000L

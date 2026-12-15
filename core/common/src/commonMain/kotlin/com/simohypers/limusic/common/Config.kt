@@ -318,6 +318,12 @@ object QUALITY {
  *
  * Stored as the label string, like [QUALITY]; "Name - detail" is split by the settings sheet.
  */
+const val IOS_ALBUM_REPLAY_GAIN = "ios_album_replay_gain"
+
+const val IOS_AUTOMIX = "ios_automix"
+
+const val IOS_CELLULAR_QUALITY = "ios_cellular_quality"
+
 object STREAM_QUALITY {
     val items: Array<CharSequence> =
         arrayOf(

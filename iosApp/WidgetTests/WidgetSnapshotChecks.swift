@@ -29,6 +29,13 @@ struct WidgetSnapshotChecks {
         let playingBytes = try JSONEncoder().encode(playing)
         precondition(WidgetSnapshot.decode(playingBytes, now: now)?.playing == true)
         precondition(decoded?.playing == nil)
+        let timed = WidgetSnapshot(title: "Song", artist: nil, artwork: nil, playing: true, date: now,
+                                   position: 15, duration: 60, rate: 1.25)!
+        let timedRoundTrip = WidgetSnapshot.decode(try JSONEncoder().encode(timed), now: now)
+        precondition(timedRoundTrip?.position == 15 && timedRoundTrip?.duration == 60 && timedRoundTrip?.rate == 1.25)
+        let invalidTime = WidgetSnapshot(title: "Song", artist: nil, artwork: nil, date: now,
+                                         position: 120, duration: 60, rate: 20)!
+        precondition(invalidTime.position == nil && invalidTime.rate == nil)
         var gate = WidgetReloadGate()
         precondition(gate.request(at: now) == 0)
         precondition(gate.request(at: now.addingTimeInterval(1)) == 299)
