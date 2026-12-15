@@ -1499,7 +1499,7 @@ fun SettingScreen(
 
                             SettingGroup(title = stringResource(Res.string.settings_downloads)) {
                                 // iOS keeps downloads in the app's Documents folder: there is no
-                                // folder to pick, and no Wi-Fi-only gate in the download engine yet.
+                                // folder to pick.
                                 if (getPlatform() == Platform.Android) {
                                     val appStorage = stringResource(Res.string.download_location_app)
                                     SettingItem(
@@ -1538,13 +1538,13 @@ fun SettingScreen(
                                             )
                                         },
                                     )
-                                    SettingItem(
-                                        title = stringResource(Res.string.download_wifi_only),
-                                        subtitle = stringResource(Res.string.download_wifi_only_description),
-                                        smallSubtitle = true,
-                                        switch = (downloadWifiOnly to { viewModel.setDownloadWifiOnly(it) }),
-                                    )
                                 }
+                                SettingItem(
+                                    title = stringResource(Res.string.download_wifi_only),
+                                    subtitle = stringResource(Res.string.download_wifi_only_description),
+                                    smallSubtitle = true,
+                                    switch = (downloadWifiOnly to { viewModel.setDownloadWifiOnly(it) }),
+                                )
                                 SettingItem(
                                     title = stringResource(Res.string.download_liked),
                                     subtitle = stringResource(Res.string.download_liked_description),

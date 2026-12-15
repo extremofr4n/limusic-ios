@@ -1,7 +1,7 @@
 package com.simohypers.limusic.data.mediaservice
 
 import com.simohypers.limusic.common.MERGING_DATA_TYPE
-import com.simohypers.limusic.data.download.IosDownloads
+import com.simohypers.limusic.data.io.iosPathOf
 import com.simohypers.limusic.domain.data.entities.NewFormatEntity
 import com.simohypers.limusic.domain.data.player.GenericCastState
 import com.simohypers.limusic.domain.data.player.GenericMediaItem
@@ -20,6 +20,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -137,6 +142,7 @@ private const val DURATION_SLACK_MS = 3_000L
 private data class ResolvedStream(
     val url: String,
     val durationMs: Long,
+    val offlineId: String? = null,
 )
 
 /**
@@ -167,6 +173,8 @@ internal class AvPlayerMediaPlayer(
     private var items = emptyList<GenericMediaItem>()
     private var index = -1
     private var playerItem: AVPlayerItem? = null
+    private var activeLease: String? = null
+    private val leaseCleanup = CoroutineScope(Dispatchers.IO)
     private var endObserver: NSObjectProtocol? = null
     private var failureObserver: NSObjectProtocol? = null
     private var stallObserver: NSObjectProtocol? = null
@@ -273,6 +281,7 @@ internal class AvPlayerMediaPlayer(
         playerItem = null
         detachItemObserver()
         player.replaceCurrentItemWithPlayerItem(null)
+        releaseActiveLease()
         player.pause()
         player.seekToTime(CMTimeMakeWithSeconds(0.0, 600))
         setState(PlayerConstants.STATE_IDLE)
@@ -400,11 +409,13 @@ internal class AvPlayerMediaPlayer(
     override fun clearMediaItems() {
         resolveJob?.cancel()
         pendingPositionMs = 0L
+        IosEqualizer.detach(playerItem)
         items = emptyList()
         index = -1
         playerItem = null
         detachItemObserver()
         player.replaceCurrentItemWithPlayerItem(null)
+        releaseActiveLease()
         setState(PlayerConstants.STATE_IDLE)
         notifyTimeline()
     }
@@ -582,6 +593,7 @@ internal class AvPlayerMediaPlayer(
         }
         player.pause()
         player.replaceCurrentItemWithPlayerItem(null)
+        releaseActiveLease()
         if (IosPlayback.player === player) IosPlayback.player = null
         items = emptyList()
         index = -1
@@ -615,8 +627,10 @@ internal class AvPlayerMediaPlayer(
         lastKnownPositionMs = positionMs
         resolveJob?.cancel()
         detachItemObserver()
+        IosEqualizer.detach(playerItem)
         playerItem = null
         player.replaceCurrentItemWithPlayerItem(null)
+        releaseActiveLease()
 
         setState(PlayerConstants.STATE_BUFFERING)
         notifyLoading(true)
@@ -640,7 +654,7 @@ internal class AvPlayerMediaPlayer(
                 if (resolved == null) {
                     failLoad(item, "Aucun flux lisible pour ${item.mediaId}")
                 } else {
-                    playResolved(newIndex, item, resolved)
+                    playResolved(item, resolved)
                 }
             }
 
@@ -681,7 +695,17 @@ internal class AvPlayerMediaPlayer(
      * sandbox paths for files, or already-resolved http(s)/HLS URLs. Only the first kind needs a
      * lookup: the format row is reused until it expires, then YouTube is asked again.
      */
-    private suspend fun resolveUri(item: GenericMediaItem): ResolvedStream? {
+    private suspend fun resolveSafely(item: GenericMediaItem, allowOffline: Boolean): ResolvedStream? =
+        try {
+            resolveUri(item, allowOffline)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Logger.e("AvPlayer", "resolve failed for ${item.mediaId}: ${failure.message}")
+            null
+        }
+
+    private suspend fun resolveUri(item: GenericMediaItem, allowOffline: Boolean = true): ResolvedStream? {
         val raw = item.uri?.takeIf { it.isNotBlank() } ?: item.mediaId
         if (raw.startsWith("http://") || raw.startsWith("https://") || raw.startsWith("file://")) {
             return ResolvedStream(raw, 0L)
@@ -693,11 +717,11 @@ internal class AvPlayerMediaPlayer(
         val cached = streamRepository.getNewFormat(cacheKey).firstOrNull()
 
         // A downloaded track never touches the network, even when its format row has expired.
-        if (!isVideo) {
-            val local = IosDownloads.fileFor(videoId)
+        if (!isVideo && allowOffline) {
+            val local = withContext(Dispatchers.IO) { runCatching { IosOfflineStore.pathFor(videoId) }.getOrNull() }
             if (local != null) {
                 Logger.i("AvPlayer", "local file for $videoId")
-                return ResolvedStream(local, cached?.durationMs() ?: 0L)
+                return ResolvedStream(local, cached?.durationMs() ?: 0L, offlineId = videoId)
             }
         }
 
@@ -752,19 +776,51 @@ internal class AvPlayerMediaPlayer(
         return raw
     }
 
-    private fun playResolved(
-        targetIndex: Int,
+    private fun releaseActiveLease() {
+        val lease = activeLease ?: return
+        activeLease = null
+        leaseCleanup.launch { IosOfflineStore.release(lease) }
+    }
+
+    private suspend fun playResolved(
         item: GenericMediaItem,
-        stream: ResolvedStream,
+        resolved: ResolvedStream,
     ) {
-        if (stopped || index != targetIndex || items.getOrNull(targetIndex)?.mediaId != item.mediaId) return
+        var lease: String? = null
+        try {
+            val offlineId = resolved.offlineId
+            val stream =
+                if (offlineId == null) resolved
+                else {
+                    withContext(Dispatchers.IO) {
+                        lease = runCatching { IosOfflineStore.acquire(offlineId) }.getOrNull()
+                    }
+                    val path = lease
+                    if (path == null) resolveSafely(item, allowOffline = false) else resolved.copy(url = path)
+                }
+            currentCoroutineContext().ensureActive()
+            if (stopped || currentMediaItem?.mediaId != item.mediaId || currentMediaItem?.uri != item.uri) return
+            if (stream == null) {
+                failLoad(item, "Aucun flux lisible pour ${item.mediaId}")
+                return
+            }
+            if (attachResolved(stream, lease)) lease = null
+        } finally {
+            lease?.let { path -> withContext(NonCancellable + Dispatchers.IO) { IosOfflineStore.release(path) } }
+        }
+    }
+
+    private fun attachResolved(
+        stream: ResolvedStream,
+        lease: String?,
+    ): Boolean {
         val url = stream.url
         val nsUrl =
             if (url.startsWith("http://") || url.startsWith("https://")) {
                 NSURL.URLWithString(url)
             } else {
-                NSURL.fileURLWithPath(url)
-            } ?: return
+                NSURL.fileURLWithPath(iosPathOf(url))
+            } ?: return false
 
         expectedDurationMs =
             if (stream.durationMs > 0L) stream.durationMs else expectedDurationMs
@@ -776,6 +832,8 @@ internal class AvPlayerMediaPlayer(
         IosEqualizer.detach(playerItem)
         playerItem = newItem
         player.replaceCurrentItemWithPlayerItem(newItem)
+        releaseActiveLease()
+        activeLease = lease
         attachItemObserver(newItem)
         IosEqualizer.applyTo(newItem)
         // A reload starts a fresh watch window: the stall report belongs to the item we just left.
@@ -814,6 +872,7 @@ internal class AvPlayerMediaPlayer(
         } else {
             player.pause()
         }
+        return true
     }
 
     private fun failLoad(
@@ -1103,7 +1162,7 @@ internal class AvPlayerMediaPlayer(
                     if (resolved == null) {
                         failLoad(item, "Aucun flux lisible pour ${item.mediaId}")
                     } else {
-                        playResolved(index, item, resolved)
+                        playResolved(item, resolved)
                     }
                 } finally {
                     val task = backgroundTask
