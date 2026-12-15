@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import AVFoundation
+import Foundation
 import XCTest
 @testable import Limusic
 
@@ -14,7 +15,14 @@ final class AudioRenderingPreflightTests: XCTestCase {
         XCTAssertEqual(file.fileFormat.sampleRate, 48_000)
         XCTAssertEqual(file.fileFormat.channelCount, 1)
 
-        try activateFixturePlaybackSession()
+        markPreflightStage("session_activation")
+        do {
+            try activateFixturePlaybackSession()
+        } catch {
+            XCTFail("preflight stage=session_activation failed error=\(error as NSError)")
+            return
+        }
+        logAudioSession("preflight stage=session_activation passed")
         defer { try? AVAudioSession.sharedInstance().setActive(false) }
         defer { logAudioSession("preflight teardown") }
         try await checkPlayback(item: AVPlayerItem(url: url), tap: nil)
@@ -32,6 +40,7 @@ final class AudioRenderingPreflightTests: XCTestCase {
 
     @MainActor private func checkPlayback(item: AVPlayerItem, tap: AudioPreflightTap?) async throws {
         let stage = tap == nil ? "plain_player" : "passthrough_tap"
+        markPreflightStage(stage)
         let player = AVPlayer(playerItem: item)
         defer {
             player.pause()
@@ -57,6 +66,10 @@ final class AudioRenderingPreflightTests: XCTestCase {
             playerError=\(String(describing: player.error as NSError?)) \
             itemError=\(String(describing: item.error as NSError?))
             """)
+    }
+
+    private func markPreflightStage(_ stage: String) {
+        FileHandle.standardError.write(Data("LiMusic preflight stage=\(stage) started\n".utf8))
     }
 }
 

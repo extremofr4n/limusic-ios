@@ -43,6 +43,34 @@ class IntegratedTests(unittest.TestCase):
                 s.verify(dict(summary,passedTests=0),name)
             with self.assertRaises(ValueError):
                 s.verify(dict(summary,skippedTests=1),name)
+
+    def test_device_candidate_requires_independent_host_audio_evidence(self):
+        failed = dict(passedTests=0, failedTests=1, skippedTests=0, totalTestCount=1)
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder)
+            test_log = output / 'test.log'
+            host_log = output / 'host-coreaudio.log'
+            host_log.write_text('HALC_ProxyIOContext server startup failed with error 268451843\n')
+            (output / 'simulator-coreaudio.log').touch()
+            test_log.write_text('preflight stage=plain_player failed position=0\n')
+            self.assertEqual(s.confirm_host_audio_blocker(failed, output, 65), 'plain_player')
+            for summary, status, message in (
+                (failed, 65, 'preflight stage=passthrough_tap failed'),
+                (dict(failed, skippedTests=1), 65, 'preflight stage=plain_player failed'),
+                (failed, 70, 'preflight stage=plain_player failed'),
+                ({}, 124, 'Audio test host environment was not applied'),
+                ({}, 124, 'LiMusic preflight stage=passthrough_tap started'),
+                ({}, 124, 'LiMusic preflight stage=plain_player started\npreflight stage=plain_player passed'),
+            ):
+                with self.subTest(status=status, message=message):
+                    test_log.write_text(message)
+                    with self.assertRaises(ValueError):
+                        s.confirm_host_audio_blocker(summary, output, status)
+            test_log.write_text('LiMusic preflight stage=session_activation started')
+            self.assertEqual(s.confirm_host_audio_blocker({}, output, 124), 'session_activation')
+            host_log.write_text('unrelated failure')
+            with self.assertRaisesRegex(ValueError, 'No matching HALC'):
+                s.confirm_host_audio_blocker({}, output, 124)
     def test_integrated_common_suite_includes_offline_and_fade(self):
         plan=json.loads((v.ROOT/'integrated-suites.json').read_text())
         self.assertEqual(sum(plan['common']['suites'].values()),29)

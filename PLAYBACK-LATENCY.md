@@ -50,3 +50,17 @@ next audio item once current playback starts, shares pending extraction on a
 matching skip, and reuses valid signed URLs. Downloaded files still use the
 existing integrity checks and leases. Cold network playback retains AVPlayer's
 stall-minimizing behavior.
+
+The active player and standby each own their item, EQ tap and offline lease.
+A manual Next can adopt a ready standby only for the same queue slot and source.
+Starting a new track checks the current selection even if a queue edit moves
+its index while extraction runs. A download replacement or deletion invalidates
+an unused standby. The hard link for a deck already rendering survives until
+that deck stops, including during an overlap. Rate changes and manual skips
+respect the EQ attachment before output starts.
+
+Preloading holds at most one standby and four reusable stream URLs. A
+non-overlapping preroll has an eight-second preparation window after item
+creation. The one-second forward buffer is an AVPlayer preference. Measure
+peak memory and real buffer residency on device during rapid skipping,
+foreground and background transitions, and high-bitrate playback.

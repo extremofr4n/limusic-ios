@@ -82,15 +82,27 @@ invocations with the normal app host.
   feature suites still run. Neither a test that did not run nor an absent
   result bundle can count as a pass.
 
-If the hosted render path is blocked, propose a separately approved unsigned
-`Limusic-device-validation-UNVERIFIED-<short-sha>.ipa` from the exact integration
-revision on an available Mac, using the existing Debug arm64 app and widget
-packaging steps. Give the candidate a source SHA, SHA-256 checksum and explicit
-**EQ and crossfade playback unverified** status in its artifact name and
-companion manifest. Keep it separate from the integrated workflow, its success
-marker and release artifacts. Sign the app and widget with the matching
-provisioning and App Group entitlements for physical acceptance, then run the
-matrix below. No new hosted build or IPA was produced for this investigation.
+The manual `integrated-device-validation-unverified` workflow takes the Codemagic
+build ID or support ticket for an already investigated host audio blocker. Its
+own preflight must reproduce a session activation or plain AVPlayer failure
+with a matching CoreAudio startup timeout in the runner logs. A bounded hang
+needs the last preflight stage marker and the same HAL evidence. A launch or
+fixture error, tap-only failure, passing preflight, or timeout without that
+evidence blocks the workflow.
+
+The workflow compiles the simulator app and all Swift test bundles, runs the
+same Kotlin, startup, offline, DSP, widget, AirPlay picker and romaji gates, and
+builds the same Debug arm64 iPhone app and widget as `integrated-native`.
+It verifies both executable architectures, minimum OS, widget embedding and ZIP
+integrity. Its separate output contains the unsigned
+`Limusic-device-validation-UNVERIFIED-<short-sha>.ipa`, source SHA and checksum.
+`UNVERIFIED.txt` records the failed or timed-out preflight and both render
+suites as `not_run`, including the crossfade/standby tests. Physical acceptance
+remains pending. Only `integrated-native` can write `SUCCESS.txt`.
+
+The unverified IPA contains the same six features and playback changes. Sign
+it and the widget with matching App Group entitlements for device acceptance.
+The audio preflight and both workflows require a separately approved hosted run.
 
 ### One signed device acceptance pass
 

@@ -3,8 +3,26 @@
 set -euo pipefail
 source_dir="$(cd "${1:?integration checkout required}" && pwd)"
 pipeline_dir="$source_dir/ci/apple"
+mode="${2:-full}"
+case "$mode" in
+    full)
+        default_output=/tmp/limusic-integrated-artifacts
+        ;;
+    device-validation-unverified)
+        default_output=/tmp/limusic-device-validation-artifacts
+        blocker_reference="${LIMUSIC_HOST_AUDIO_BLOCKER:-}"
+        if [[ ! "$blocker_reference" =~ ^[[:alnum:]][[:alnum:].:/_#-]{3,159}$ ]]; then
+            echo 'Supply the Codemagic build ID or support ticket confirming the host audio blocker.' >&2
+            exit 1
+        fi
+        ;;
+    *)
+        echo "Unknown integrated validation mode: $mode" >&2
+        exit 1
+        ;;
+esac
 source "$pipeline_dir/ios-gradle-env.sh"
-output_dir="${LIMUSIC_NATIVE_OUTPUT:-/tmp/limusic-integrated-artifacts}"
+output_dir="${LIMUSIC_NATIVE_OUTPUT:-$default_output}"
 # A previous attempt's xcresults or IPA cannot count as evidence for this run.
 mkdir "$output_dir"
 cd "$source_dir"
@@ -15,6 +33,7 @@ if [ -n "${CM_COMMIT:-}" ]; then test "$source_sha" = "$CM_COMMIT"; fi
 python3 "$pipeline_dir/verify_integrated.py" source "$source_dir"
 {
     printf 'source=%s\npipeline=%s\nrollback=e8e0c5b69aae05dac7108ff80928c286ee2122b6\n' "$source_sha" "$source_sha"
+    printf 'workflow_mode=%s\n' "$mode"
     uname -m
     xcodebuild -version
     xcodegen --version
@@ -59,6 +78,7 @@ python3 "$pipeline_dir/swift_feature_results.py" plan "$output_dir/swift-test-pl
 test -s "$output_dir/swift-test-plan.txt"
 swift_status=0
 audio_preflight_passed=false
+host_audio_blocker=false
 bounded=(python3 "$pipeline_dir/bounded_command.py")
 xctest=(xcodebuild -project iosApp/Limusic.xcodeproj -scheme Limusic -configuration Debug
     -destination "platform=iOS Simulator,id=$simulator" -derivedDataPath "$output_dir/simulator-build"
@@ -73,7 +93,7 @@ while read -r bundle suite; do
         EqualizerTests|CrossfadeTests)
             if [ "$audio_preflight_passed" != true ]; then
                 printf 'not_run: audio rendering preflight failed or did not complete\n' | tee "$results/status.txt"
-                swift_status=1
+                if [ "$host_audio_blocker" != true ]; then swift_status=1; fi
                 continue
             fi
             launch=(env TEST_RUNNER_LIMUSIC_AUDIO_TEST_HOST=1 "${bounded[@]}" 75)
@@ -83,6 +103,7 @@ while read -r bundle suite; do
             ;;
     esac
     if [ "$suite" = AudioRenderingPreflightTests ]; then
+        audio_log_start="$(date '+%Y-%m-%d %H:%M:%S')"
         {
             sw_vers
             pgrep -x coreaudiod || true
@@ -98,6 +119,7 @@ while read -r bundle suite; do
     "${launch[@]}" "${xctest[@]}" -only-testing:"$bundle/$suite" \
         -resultBundlePath "$results/Results.xcresult" test-without-building \
         2>&1 | tee "$results/test.log" || suite_status=$?
+    test_exit="$suite_status"
     if [ "$suite_status" -eq 124 ]; then
         "${bounded[@]}" 10 xcrun simctl terminate "$simulator" com.simohypers.limusic \
             >> "$results/test.log" 2>&1 || true
@@ -111,19 +133,35 @@ while read -r bundle suite; do
         echo passed > "$results/status.txt"
     else
         printf 'failed (exit %s)\n' "$suite_status" > "$results/status.txt"
-        swift_status=1
     fi
     if [ "$suite" = AudioRenderingPreflightTests ]; then
         if [ "$suite_status" -eq 0 ]; then audio_preflight_passed=true; fi
         predicate='eventMessage CONTAINS[c] "HALC_ProxyIOContext" OR (process == "coreaudiod" AND (messageType == error OR messageType == fault))'
-        "${bounded[@]}" 12 /usr/bin/log show --last 3m --style compact --predicate "$predicate" \
+        "${bounded[@]}" 12 /usr/bin/log show --start "$audio_log_start" --style compact --predicate "$predicate" \
             > "$results/host-coreaudio.log" 2>&1 || true
-        "${bounded[@]}" 12 xcrun simctl spawn "$simulator" log show --last 3m --style compact --predicate "$predicate" \
+        "${bounded[@]}" 12 xcrun simctl spawn "$simulator" log show --start "$audio_log_start" --style compact --predicate "$predicate" \
             > "$results/simulator-coreaudio.log" 2>&1 || true
+        if [ "$mode" = device-validation-unverified ] && [ "$suite_status" -ne 0 ] &&
+            blocker_stage="$(python3 "$pipeline_dir/swift_feature_results.py" confirm-host-blocker "$results" "$test_exit")"; then
+            printf 'stage=%s\nxctest_exit=%s\n' "$blocker_stage" "$test_exit" > "$results/confirmed-host-blocker.txt"
+            preflight_status=failed_confirmed_host_blocker
+            if [ "$test_exit" -eq 124 ]; then preflight_status=timed_out_confirmed_host_blocker; fi
+            host_audio_blocker=true
+            continue
+        fi
     fi
+    if [ "$suite_status" -ne 0 ]; then swift_status=1; fi
 done < "$output_dir/swift-test-plan.txt"
 test "$swift_status" -eq 0
-# Device app and extension link once, only after every test/feasibility fixture passes.
+ipa_name=Limusic-integrated-unsigned.ipa
+if [ "$mode" = device-validation-unverified ]; then
+    if [ "$host_audio_blocker" != true ]; then
+        echo 'The unverified workflow requires a confirmed host playback blocker. Use full validation if the preflight passed.' >&2
+        exit 1
+    fi
+    ipa_name="Limusic-device-validation-UNVERIFIED-${source_sha:0:12}.ipa"
+fi
+# Both workflows require the same arm64 app and widget build and package checks.
 xcodebuild -project iosApp/Limusic.xcodeproj -scheme Limusic -configuration Debug \
     -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$output_dir/device-build" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" build \
@@ -140,7 +178,16 @@ lipo -verify_arch arm64 "$app/Limusic"
 lipo -verify_arch arm64 "$extension/LimusicWidget"
 mkdir -p "$output_dir/package/Payload"
 ditto "$app" "$output_dir/package/Payload/Limusic.app"
-(cd "$output_dir/package" && zip -qry ../Limusic-integrated-unsigned.ipa Payload)
-unzip -tq "$output_dir/Limusic-integrated-unsigned.ipa"
-shasum -a 256 "$output_dir/Limusic-integrated-unsigned.ipa" > "$output_dir/ipa-sha256.txt"
-printf 'Native integrated tests and packaging passed for %s\n' "$source_sha" > "$output_dir/SUCCESS.txt"
+(cd "$output_dir/package" && zip -qry "../$ipa_name" Payload)
+unzip -tq "$output_dir/$ipa_name"
+(cd "$output_dir" && shasum -a 256 "$ipa_name" > ipa-sha256.txt)
+if [ "$mode" = device-validation-unverified ]; then
+    {
+        printf 'status=UNVERIFIED\nsource=%s\nartifact=%s\n' "$source_sha" "$ipa_name"
+        printf 'host_blocker_reference=%s\n' "$blocker_reference"
+        printf 'audio_rendering_preflight=%s\nequalizer_rendering=not_run\ncrossfade_rendering=not_run\n' "$preflight_status"
+        printf 'remaining_native_gates=passed\nphysical_device_validation=pending\n'
+    } > "$output_dir/UNVERIFIED.txt"
+else
+    printf 'Native integrated tests and packaging passed for %s\n' "$source_sha" > "$output_dir/SUCCESS.txt"
+fi

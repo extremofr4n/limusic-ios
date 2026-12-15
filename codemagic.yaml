@@ -1,26 +1,28 @@
-# Manual integrated candidate only. No signing, publishing or automatic builds.
+# Manual workflows. No signing, publishing or automatic builds.
 workflows:
   integrated-native:
-    name: LiMusic six-feature integration (approval required)
+    name: LiMusic full integrated native validation
     instance_type: mac_mini_m2
     max_build_duration: 90
-    environment:
+    environment: &native_environment
       groups:
         - limusic_ci_readonly
       xcode: "26.0"
       java: 21
       vars:
         LIMUSIC_NATIVE_OUTPUT: /tmp/limusic-integrated-artifacts
-    cache:
+    cache: &native_cache
       cache_paths:
         - ~/.gradle/wrapper/dists
         - ~/.gradle/caches/modules-2/files-2.1
         - ~/.konan/dependencies
         - ~/.konan/kotlin-native-prebuilt-macos-aarch64-2.4.20
     scripts:
-      - name: Refuse duplicate Apple builds
+      - &no_active_build
+        name: Refuse duplicate Apple builds
         script: python3 ci/apple/validation.py no-active extremofr4n/limusic-ios
-      - name: Prepare native tools
+      - &prepare_native_tools
+        name: Prepare native tools
         script: bash ci/apple/prepare-tools.sh
       - name: Test all integrated features then package one IPA
         script: bash ci/apple/validate_integrated.sh "$CM_BUILD_DIR"
@@ -34,6 +36,41 @@ workflows:
       - /tmp/limusic-integrated-artifacts/romaji/**
       - /tmp/limusic-integrated-artifacts/offline/**
       - /tmp/limusic-integrated-artifacts/swift-features/**
+      - core/common/build/test-results/iosSimulatorArm64Test/**
+      - core/domain/build/test-results/iosSimulatorArm64Test/**
+      - core/service/lyricsService/build/test-results/iosSimulatorArm64Test/**
+      - core/data/build/test-results/iosSimulatorArm64Test/**
+      - composeApp/build/test-results/iosSimulatorArm64Test/**
+
+  integrated-device-validation-unverified:
+    name: LiMusic UNVERIFIED unsigned device-validation candidate
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    inputs:
+      host_audio_blocker:
+        description: Codemagic build ID or support ticket confirming simulator playback is unavailable
+        type: string
+    environment:
+      <<: *native_environment
+      vars:
+        LIMUSIC_NATIVE_OUTPUT: /tmp/limusic-device-validation-artifacts
+        LIMUSIC_HOST_AUDIO_BLOCKER: '${{ inputs.host_audio_blocker }}'
+    cache: *native_cache
+    scripts:
+      - *no_active_build
+      - *prepare_native_tools
+      - name: Verify the host blocker and package an UNVERIFIED unsigned IPA
+        script: bash ci/apple/validate_integrated.sh "$CM_BUILD_DIR" device-validation-unverified
+    artifacts:
+      - /tmp/limusic-device-validation-artifacts/*.txt
+      - /tmp/limusic-device-validation-artifacts/*.json
+      - /tmp/limusic-device-validation-artifacts/*.log
+      - /tmp/limusic-device-validation-artifacts/*-UNVERIFIED-*.ipa
+      - /tmp/limusic-device-validation-artifacts/common/**
+      - /tmp/limusic-device-validation-artifacts/airplay/**
+      - /tmp/limusic-device-validation-artifacts/romaji/**
+      - /tmp/limusic-device-validation-artifacts/offline/**
+      - /tmp/limusic-device-validation-artifacts/swift-features/**
       - core/common/build/test-results/iosSimulatorArm64Test/**
       - core/domain/build/test-results/iosSimulatorArm64Test/**
       - core/service/lyricsService/build/test-results/iosSimulatorArm64Test/**
