@@ -40,6 +40,16 @@ class JapaneseRomanizationTest {
     }
 
     @Test
+    fun iOSReadingsNormalizePronounMacronsAndCompounds() {
+        val words = JapaneseWordJoiner()
+        words.append("", "私", "watakushi")
+        words.append("", "東京", "tōkyō")
+        words.append(" / ", "生", "nama")
+        words.append("", "ビール", "biiru")
+        assertEquals("watashi toukyou / namabiiru", words.finish(""))
+    }
+
+    @Test
     fun hanOnlyLinesRespectLanguageSelection() {
         val ja = RomanizationLanguage.JAPANESE
         val zh = RomanizationLanguage.CHINESE
