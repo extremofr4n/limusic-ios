@@ -1,10 +1,26 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
 package com.simohypers.limusic.data.mediaservice
 
 import com.simohypers.limusic.common.OfflineRequestState
 import kotlin.test.*
+import platform.Foundation.NSSelectorFromString
 
 /** Native unit fixture for relaunched inventories, NOT a real OS process-kill test. */
 class IosRestoreInventoryTest {
+    @Test fun backgroundSessionDelegateExposesFoundationCallbacks() {
+        val delegate = IosBackgroundDownloads.SessionDelegate()
+        val selectors = listOf(
+            "URLSession:downloadTask:didWriteData:totalBytesWritten:totalBytesExpectedToWrite:",
+            "URLSession:downloadTask:didFinishDownloadingToURL:",
+            "URLSession:task:didCompleteWithError:",
+            "URLSessionDidFinishEventsForBackgroundURLSession:",
+        )
+        selectors.forEach { selector ->
+            assertTrue(delegate.respondsToSelector(NSSelectorFromString(selector)), selector)
+        }
+    }
+
     private class Saved(override val videoId: String, override val taskId: Long,
         override val suspended: Boolean) : RestorableTransfer {
         var cancellations = 0

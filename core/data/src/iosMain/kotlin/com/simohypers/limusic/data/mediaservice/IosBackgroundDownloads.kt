@@ -16,7 +16,7 @@ import platform.Foundation.*
 import platform.darwin.NSObject
 
 /** One stable background session. taskDescription stores only the video ID, never credentials. */
-object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol {
+object IosBackgroundDownloads {
     const val identifier = "com.simohypers.limusic.offline-audio"
     private val tasks = mutableMapOf<String, NSURLSessionDownloadTask>()
     private val progress = mutableMapOf<String, Float>()
@@ -61,7 +61,7 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
             name = "Limusic offline validation"
             maxConcurrentOperationCount = 1
         }
-        NSURLSession.sessionWithConfiguration(configuration, this, delegateQueue)
+        NSURLSession.sessionWithConfiguration(configuration, SessionDelegate(), delegateQueue)
     }
     fun restore(ready: (Boolean) -> Unit = {}) = state {
         readyCallbacks += ready
@@ -148,16 +148,15 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
             if (total == 0) 0f else (done + progress.values.sum()) / total, paused = paused)
         if (notify) onChange?.invoke()
     }
-    override fun URLSession(session: NSURLSession, downloadTask: NSURLSessionDownloadTask,
-        didWriteData: Long, totalBytesWritten: Long, totalBytesExpectedToWrite: Long) = nativeEvent {
+    private fun updateProgress(downloadTask: NSURLSessionDownloadTask,
+        totalBytesWritten: Long, totalBytesExpectedToWrite: Long) = nativeEvent {
         val id = downloadTask.taskDescription ?: return@nativeEvent
         if (tasks[id] != downloadTask) return@nativeEvent
         progress[id] = if (totalBytesExpectedToWrite > 0)
             (totalBytesWritten.toDouble() / totalBytesExpectedToWrite).toFloat().coerceIn(0f, 1f) else 0f
         publish(notify = false)
     }
-    override fun URLSession(session: NSURLSession, downloadTask: NSURLSessionDownloadTask,
-        didFinishDownloadingToURL: NSURL) = nativeEvent {
+    private fun finishDownload(downloadTask: NSURLSessionDownloadTask, location: NSURL) = nativeEvent {
         val id = downloadTask.taskDescription ?: return@nativeEvent
         val expected = IosOfflineStore.expected(id, downloadTask.taskIdentifier.toLong())
         if (expected == null) {
@@ -170,7 +169,7 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
             val partial = IosOfflineStore.file(id, "part")
             val manager = NSFileManager.defaultManager
             manager.removeItemAtPath(partial.toString(), error = null)
-            check(manager.moveItemAtURL(didFinishDownloadingToURL,
+            check(manager.moveItemAtURL(location,
                 NSURL.fileURLWithPath(partial.toString()), error = null))
             val response = downloadTask.response as? NSHTTPURLResponse
             val actual = okio.FileSystem.SYSTEM.metadata(partial).size ?: 0L
@@ -194,9 +193,9 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
         progress.remove(id)
         publish()
     }
-    override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) = nativeEvent {
+    private fun completeTask(task: NSURLSessionTask, error: NSError?) = nativeEvent {
         completionState { completions.noteTaskEvent() }
-        if (didCompleteWithError == null) return@nativeEvent
+        if (error == null) return@nativeEvent
         val id = task.taskDescription ?: return@nativeEvent
         if (tasks[id] != task) return@nativeEvent
         failed++
@@ -205,8 +204,28 @@ object IosBackgroundDownloads : NSObject(), NSURLSessionDownloadDelegateProtocol
         IosOfflineStore.remove(id)
         publish()
     }
-    override fun URLSessionDidFinishEventsForBackgroundURLSession(session: NSURLSession) {
+    private fun finishDelivery() {
         // The serial delegate queue has drained validation/receipt work before this event.
         finishEvents(completionState { completions.drain() })
+    }
+
+    // NSURLSession retains this delegate. Use a regular Objective-C instance so the
+    // Kotlin singleton can be initialized without allocating an Obj-C subclass.
+    internal class SessionDelegate : NSObject(), NSURLSessionDownloadDelegateProtocol {
+        override fun URLSession(
+            session: NSURLSession,
+            downloadTask: NSURLSessionDownloadTask,
+            didWriteData: Long,
+            totalBytesWritten: Long,
+            totalBytesExpectedToWrite: Long,
+        ) = updateProgress(downloadTask, totalBytesWritten, totalBytesExpectedToWrite)
+
+        override fun URLSession(session: NSURLSession, downloadTask: NSURLSessionDownloadTask,
+            didFinishDownloadingToURL: NSURL) = finishDownload(downloadTask, didFinishDownloadingToURL)
+
+        override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) =
+            completeTask(task, didCompleteWithError)
+
+        override fun URLSessionDidFinishEventsForBackgroundURLSession(session: NSURLSession) = finishDelivery()
     }
 }
