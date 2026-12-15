@@ -49,7 +49,8 @@ uses provider-relative values when available and unity gain otherwise.
   The libraries for Compose, data, lyrics, common, domain and Last.fm report the
   expected native targets. The exported Kotlin function and protocol metadata was
   compared against the Swift call sites for both targets.
-- 183 host tests, five portable DSP tests, the C address/undefined-behavior sanitizer,
+- 204 host tests across common, domain, lyrics, Last.fm, Listen Together and Discord,
+  five portable DSP tests, the C address/undefined-behavior sanitizer,
   and 48 workflow and failure-path fixtures passed. Swift syntax, XcodeGen and
   Codemagic YAML, property lists, entitlements, workflow syntax and shell checks passed.
 - Broader Android data, Compose and scraper tests hit HTTP 403 while fetching the
