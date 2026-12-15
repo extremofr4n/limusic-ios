@@ -1070,6 +1070,17 @@ class SettingsViewModel(
         }
     }
 
+    val iosLoudnessTargetOffset = dataStoreManager.iosLoudnessTargetOffset
+    val iosContinuousPlayback = dataStoreManager.iosContinuousPlayback
+
+    fun setIosLoudnessTargetOffset(value: Int) {
+        viewModelScope.launch { dataStoreManager.setIosLoudnessTargetOffset(value) }
+    }
+
+    fun setIosContinuousPlayback(enabled: Boolean) {
+        viewModelScope.launch { dataStoreManager.setIosContinuousPlayback(enabled) }
+    }
+
     fun setNormalizeVolume(normalizeVolume: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setNormalizeVolume(normalizeVolume)

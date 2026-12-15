@@ -294,6 +294,10 @@ import limusic.composeapp.generated.resources.sign_in_hint
 import limusic.composeapp.generated.resources.developer_name
 import limusic.composeapp.generated.resources.monthly
 import limusic.composeapp.generated.resources.never
+import limusic.composeapp.generated.resources.ios_continuous_playback
+import limusic.composeapp.generated.resources.ios_continuous_playback_description
+import limusic.composeapp.generated.resources.ios_loudness_description
+import limusic.composeapp.generated.resources.ios_loudness_target
 import limusic.composeapp.generated.resources.normalize_volume
 import limusic.composeapp.generated.resources.not_available_while_casting
 import limusic.composeapp.generated.resources.ok
@@ -1241,6 +1245,38 @@ fun SettingScreen(
                                     subtitle = stringResource(Res.string.kill_service_on_exit_description),
                                     switch = (killServiceOnExit to { viewModel.setKillServiceOnExit(it) }),
                                 )
+                            }
+                            if (getPlatform() == Platform.iOS) {
+                                val continuous by viewModel.iosContinuousPlayback.collectAsStateWithLifecycle(initialValue = true)
+                                val loudnessOffset by viewModel.iosLoudnessTargetOffset.collectAsStateWithLifecycle(initialValue = 0)
+                                SettingItem(
+                                    title = stringResource(Res.string.ios_continuous_playback),
+                                    subtitle = stringResource(Res.string.ios_continuous_playback_description),
+                                    switch = (continuous to viewModel::setIosContinuousPlayback),
+                                )
+                                SettingItem(
+                                    title = stringResource(Res.string.normalize_volume),
+                                    subtitle = stringResource(Res.string.ios_loudness_description),
+                                    switch = (normalizeVolume to viewModel::setNormalizeVolume),
+                                )
+                                if (normalizeVolume) {
+                                    val title = stringResource(Res.string.ios_loudness_target)
+                                    SettingItem(title = title, value = "$loudnessOffset dB", navigates = true, onClick = {
+                                        viewModel.setAlertData(
+                                            SettingAlertState(
+                                                title = title,
+                                                selectOne = SettingAlertState.SelectData(
+                                                    listSelect = listOf(0, -3, -6, -9, -12).map { (it == loudnessOffset) to "$it dB" },
+                                                ),
+                                                confirm = runBlocking { getString(Res.string.change) } to { state ->
+                                                    state.selectOne?.getSelected()?.substringBefore(" ")?.toIntOrNull()
+                                                        ?.let(viewModel::setIosLoudnessTargetOffset)
+                                                },
+                                                dismiss = runBlocking { getString(Res.string.cancel) },
+                                            ),
+                                        )
+                                    })
+                                }
                             }
                             if (PlatformCapabilities.crossfade) {
                                 // Crossfade (all platforms)

@@ -3,6 +3,7 @@ package com.simohypers.limusic.data.mediaservice
 import com.simohypers.limusic.common.MERGING_DATA_TYPE
 import com.simohypers.limusic.common.boundedAudioFadeMs
 import com.simohypers.limusic.common.linearAudioGains
+import com.simohypers.limusic.common.playbackLoudnessGain
 import com.simohypers.limusic.data.io.iosPathOf
 import com.simohypers.limusic.domain.data.entities.NewFormatEntity
 import com.simohypers.limusic.domain.data.player.GenericCastState
@@ -165,6 +166,7 @@ private data class ResolvedStream(
     val offlineId: String? = null,
     val expiresAt: LocalDateTime? = null,
     val fromFormatCache: Boolean = false,
+    val loudnessDb: Float? = null,
 )
 
 /**
@@ -211,6 +213,9 @@ internal class AvPlayerMediaPlayer(
     private var fadeJob: Job? = null
     private var fadeFraction = 0.0
     private var fadeEnabled = false
+    private var continuousPlayback = true
+    private var normalizeLoudness = false
+    private var loudnessTargetOffset = 0
     private var requestedFadeMs = 5_000
     private var skipAlbumFade = false
     private var warmingSlot: QueueSlot? = null
@@ -325,6 +330,9 @@ internal class AvPlayerMediaPlayer(
         scope.launch { fadeEnabledChanges.collect { fadeEnabled = it == DataStoreManager.TRUE; updateFadePolicy() } }
         scope.launch { fadeDurationChanges.collect { requestedFadeMs = it; updateFadePolicy() } }
         scope.launch { skipAlbumChanges.collect { skipAlbumFade = it == DataStoreManager.TRUE; updateFadePolicy() } }
+        scope.launch { dataStoreManager.iosContinuousPlayback.collect { continuousPlayback = it } }
+        scope.launch { dataStoreManager.normalizeVolume.collect { normalizeLoudness = it == DataStoreManager.TRUE; applyVolume() } }
+        scope.launch { dataStoreManager.iosLoudnessTargetOffset.collect { loudnessTargetOffset = it; applyVolume() } }
         IosPlayback.player = player
     }
 
@@ -723,6 +731,7 @@ internal class AvPlayerMediaPlayer(
         positionMs: Long,
         play: Boolean,
         reason: Int,
+        naturalBoundary: Boolean = false,
     ) {
         val item = items.getOrNull(newIndex) ?: return
         val generation = ++selectionGeneration
@@ -735,7 +744,9 @@ internal class AvPlayerMediaPlayer(
             }
         }
         val readyDeck = prepared?.takeIf {
-            fadeJob == null && positionMs == 0L && it.slot == slot && validDeck(it) && it.buffered
+            fadeJob == null && positionMs == 0L && it.slot == slot && validDeck(it) &&
+                (it.buffered || (naturalBoundary && continuousPlayback)) &&
+                (!naturalBoundary || continuousPlayback || fadeEnabled)
         }
         val warmed = if (warmRevision == IosOfflineStore.playbackRevision.value) {
             when {
@@ -1160,7 +1171,11 @@ internal class AvPlayerMediaPlayer(
             val available = withContext(Dispatchers.IO) {
                 runCatching { IosOfflineStore.hasCandidate(videoId) }.getOrDefault(false)
             }
-            if (available) return ResolvedStream(url = "", durationMs = 0L, offlineId = videoId)
+            if (available) {
+                val storedLoudness = if (normalizeLoudness) streamRepository.getNewFormat(cacheKey).firstOrNull()?.loudnessDb else null
+                logPlaybackStage("verified_local_candidate")
+                return ResolvedStream(url = "", durationMs = 0L, offlineId = videoId, loudnessDb = storedLoudness)
+            }
         }
 
         val cached = streamRepository.getNewFormat(cacheKey).firstOrNull()
@@ -1169,7 +1184,7 @@ internal class AvPlayerMediaPlayer(
         if (cached != null && cachedUrl != null && cached.expiredTime > now()) {
             logPlaybackStage("stream_cache_hit", "itag=${cached.itag}")
             Logger.d("AvPlayer", "cached stream for $videoId (itag ${cached.itag})")
-            return ResolvedStream(withoutRange(cachedUrl), cached.durationMs(), expiresAt = cached.expiredTime, fromFormatCache = true)
+            return ResolvedStream(withoutRange(cachedUrl), cached.durationMs(), expiresAt = cached.expiredTime, fromFormatCache = true, loudnessDb = cached.loudnessDb)
         }
 
         val extractionStart = TimeSource.Monotonic.markNow()
@@ -1188,7 +1203,7 @@ internal class AvPlayerMediaPlayer(
         // row holds the catalog length for the stream we just got. A live stream writes none, and
         // a row left by an earlier play is expired: neither may cap anything.
         val row = streamRepository.getNewFormat(cacheKey).firstOrNull()?.takeIf { it.expiredTime > now() }
-        return ResolvedStream(withoutRange(fresh), row?.durationMs() ?: 0L, expiresAt = row?.expiredTime)
+        return ResolvedStream(withoutRange(fresh), row?.durationMs() ?: 0L, expiresAt = row?.expiredTime, loudnessDb = row?.loudnessDb)
     }
 
     /** The catalog length of a format row, in milliseconds, or 0 when YouTube did not give one. */
@@ -1273,6 +1288,7 @@ internal class AvPlayerMediaPlayer(
         startupMark?.let { Logger.i("PlaybackLatency", "source=$startupSource resolved_ms=${it.elapsedNow().inWholeMilliseconds}") }
 
         activeStream = stream
+        applyVolume()
         expectedDurationMs =
             if (stream.durationMs > 0L) stream.durationMs else expectedDurationMs
         endHandled = false
@@ -1501,7 +1517,7 @@ internal class AvPlayerMediaPlayer(
                 else -> -1
             }
         if (next >= 0) {
-            load(next, 0L, _playWhenReady, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+            load(next, 0L, _playWhenReady, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO, naturalBoundary = true)
         } else {
             invalidateWarmup()
             setState(PlayerConstants.STATE_ENDED)
@@ -1798,9 +1814,14 @@ internal class AvPlayerMediaPlayer(
 
     private fun applyVolume() {
         val (outgoing, incoming) = linearAudioGains(fadeFraction, _volume * sleepFadeFactor)
-        player.volume = outgoing
-        prepared?.player?.volume = if (fadeJob != null) incoming else 0f
+        player.volume = outgoing * normalizationGain(activeStream)
+        prepared?.let { deck ->
+            deck.player.volume = if (fadeJob != null) incoming * normalizationGain(deck.resolved) else 0f
+        }
     }
+
+    private fun normalizationGain(stream: ResolvedStream?): Float =
+        if (normalizeLoudness) playbackLoudnessGain(stream?.loudnessDb, loudnessTargetOffset) else 1f
 
     private companion object {
         const val SEEK_STEP_MS = 10_000L

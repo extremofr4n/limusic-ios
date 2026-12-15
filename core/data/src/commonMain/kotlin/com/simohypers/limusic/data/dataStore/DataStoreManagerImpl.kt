@@ -218,6 +218,20 @@ internal class DataStoreManagerImpl(
         }
     }
 
+    override val iosLoudnessTargetOffset: Flow<Int> =
+        settingsDataStore.data.map { (it[IOS_LOUDNESS_OFFSET] ?: 0).coerceIn(-12, 0) }
+
+    override suspend fun setIosLoudnessTargetOffset(value: Int) {
+        settingsDataStore.edit { it[IOS_LOUDNESS_OFFSET] = value.coerceIn(-12, 0) }
+    }
+
+    override val iosContinuousPlayback: Flow<Boolean> =
+        settingsDataStore.data.map { it[IOS_CONTINUOUS_PLAYBACK] != FALSE }
+
+    override suspend fun setIosContinuousPlayback(enabled: Boolean) {
+        settingsDataStore.edit { it[IOS_CONTINUOUS_PLAYBACK] = if (enabled) TRUE else FALSE }
+    }
+
     override val skipSilent: Flow<String> =
         settingsDataStore.data.map { preferences ->
             preferences[SKIP_SILENT] ?: FALSE
@@ -1295,6 +1309,8 @@ internal class DataStoreManagerImpl(
         val DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
         val VIDEO_DOWNLOAD_QUALITY = stringPreferencesKey("video_download_quality")
         val NORMALIZE_VOLUME = stringPreferencesKey("normalize_volume")
+        val IOS_LOUDNESS_OFFSET = intPreferencesKey("ios_loudness_target_offset")
+        val IOS_CONTINUOUS_PLAYBACK = stringPreferencesKey("ios_continuous_playback")
         val SKIP_SILENT = stringPreferencesKey("skip_silent")
         val SAVE_STATE_OF_PLAYBACK = stringPreferencesKey("save_state_of_playback")
         val SAVE_RECENT_SONG = stringPreferencesKey("save_recent_song")
