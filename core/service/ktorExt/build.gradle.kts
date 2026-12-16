@@ -22,7 +22,7 @@ kotlin {
     // iOS targets. The engine actual is Darwin (NSURLSession) rather than OkHttp; everything else
     // in this module is common code.
     iosArm64()
-    iosSimulatorArm64()
+    if (providers.gradleProperty("iosIntelSimulator").orNull == "true") iosX64() else iosSimulatorArm64()
 
     // Source set declarations.
     // Declaring a target automatically creates a source set with the same name. By default, the

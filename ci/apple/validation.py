@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 APPLE_WORKFLOWS = {
     ".github/workflows/ios-foundation.yml",
     ".github/workflows/ios-ipa.yml",
+    ".github/workflows/ios-intel-validation.yml",
     ".github/workflows/ios-smoke.yml",
 }
 ACTIVE = {"queued", "in_progress", "waiting", "pending", "requested"}
@@ -129,17 +130,21 @@ def check_no_active(repository, current_id=None):
                      "Review the guard's pagination budget before retrying; no build may proceed.")
 
 
-def simulator(data):
+def simulator(data, sdk_version=None):
+    requested = tuple(map(int, sdk_version.split(".")[:2])) if sdk_version else None
     choices = []
     for runtime, devices in data["devices"].items():
         match = re.search(r"\.iOS-(\d+)-(\d+)(?:-(\d+))?$", runtime)
         if not match or int(match[1]) < 16:
             continue
+        if requested and tuple(map(int, match.groups()[:2])) != requested:
+            continue
         for device in devices:
             if device.get("isAvailable") and device["name"].startswith("iPhone"):
                 choices.append((tuple(int(n or 0) for n in match.groups()), device["udid"]))
     if not choices:
-        raise ValueError("No available iPhone simulator with iOS >= 16; install a runtime first")
+        runtime = sdk_version or ">= 16"
+        raise ValueError(f"No available iPhone simulator for iOS {runtime}; inspect installed runtimes")
     return max(choices)[1]
 
 
@@ -168,6 +173,7 @@ def main():
     parser.add_argument("command", choices=["no-active", "simulator", "kotlin", "swift"])
     parser.add_argument("argument")
     parser.add_argument("--current-id")
+    parser.add_argument("--sdk-version")
     parser.add_argument("--minimum-passed", type=int, default=2)
     args = parser.parse_args()
     if args.command == "no-active":
@@ -176,7 +182,7 @@ def main():
         print(json.dumps(kotlin_results(args.argument)))
     else:
         data = json.loads(Path(args.argument).read_text())
-        print(simulator(data) if args.command == "simulator" else json.dumps(swift_results(data, args.minimum_passed)))
+        print(simulator(data, args.sdk_version) if args.command == "simulator" else json.dumps(swift_results(data, args.minimum_passed)))
 
 
 if __name__ == "__main__":

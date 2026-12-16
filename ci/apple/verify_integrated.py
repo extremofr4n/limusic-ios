@@ -32,11 +32,13 @@ def check_suites(folder, expected):
     return dict(result, required_suites=counts)
 
 
-def verify(source, output):
+def verify(source, output, test_task="iosSimulatorArm64Test", required=None):
     summary={}
     failed=[]
     for name,plan in json.loads((ROOT/'integrated-suites.json').read_text()).items():
-        report=source/plan['report']
+        if required is not None and name not in required:
+            continue
+        report=source/Path(plan['report']).with_name(test_task)
         destination=output/name
         destination.mkdir(exist_ok=True)
         if report.is_dir():
@@ -175,5 +177,6 @@ if __name__=='__main__':
         elif sys.argv[1]=='widget-plist': verify_widget_plist(Path(sys.argv[2]))
         elif sys.argv[1]=='app': verify_app(Path(sys.argv[2]))
         elif sys.argv[1]=='device': verify_device_app(Path(sys.argv[2]))
-        else: verify(Path(sys.argv[2]),Path(sys.argv[3]))
+        elif sys.argv[1]=='x64-results': verify(Path(sys.argv[2]), Path(sys.argv[3]), 'iosX64Test', {'common', 'lastfm'})
+        else: verify(Path(sys.argv[2]), Path(sys.argv[3]))
     except (ValueError, KeyError, OSError, plistlib.InvalidFileException) as error: sys.exit(str(error))

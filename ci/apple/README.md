@@ -45,3 +45,13 @@ Before release, sign and test on iOS 16 and current iOS. Validate background dow
 delivery and recovery, existing download adoption, AirPlay routing, EQ and crossfade
 on actual outputs, and the widget's App Group. Measure tap to audible start using
 the [playback latency protocol](../../PLAYBACK-LATENCY.md).
+
+## Intel GitHub Actions fallback for v0.3.1
+
+Run **iOS IPA** with **Run the Intel native validation fallback** checked and branch `fix/ios-0.3.1` selected. The existing dispatch entry delegates to **Intel iOS development IPA**. The Intel workflow also exposes manual dispatch directly where GitHub has registered it. Use the standard `macos-15-intel` runner on the public fork.
+
+The job checks the reviewed application source at `8fb8c21f73cb64b68397e5e1a33eb4b8c7b0ed4a` and uses the workflow and Gradle configuration on the selected branch. It pins the runner image’s Xcode 26.0.1 and iOS 26.0 SDK/runtime. The image defaults to Xcode 16.4 with the iOS 18.5 SDK. Both Xcodes provide SDK headers for ActivityKit, AppIntents and Translation, but only 26.0.1 is selected for this build. The app’s iOS 16 deployment target and existing API availability checks stay in effect. QuickJS 1.0.15 publishes both `ios_x64` and `ios_arm64` artifacts. Set `-PiosIntelSimulator=true` to select the Intel simulator for the compatible common, Ktor and Last.fm modules. The IPA still contains ARM64 iPhone and widget executables.
+
+Compose Multiplatform 1.12.1, Coil 3.6.3 and AndroidX Paging 3.5.2 lack Intel iOS simulator variants. Their locked versions stay in the app. The job runs the compatible common and Last.fm Kotlin/Native suites on an Intel iPhone simulator when the installed runtime boots. Domain, data and integrated app XCTest cannot run on that simulator. The job also runs portable DSP and Swift widget Foundation checks, and records the independent AVPlayer probe separately from the integrated EQ and crossfade rendering tests. If the Intel simulator is unavailable, the job still compiles the compatible native test binaries and records their execution as `not_run`.
+
+The job requires device linking and ARM64 app and widget packaging checks. The unsigned IPA, SHA-256 checksum, validation status and logs are Actions artifacts. Siri, Live Activities, Translation and final audio acceptance require a physical iPhone. The Codemagic workflows keep their existing acceptance criteria.

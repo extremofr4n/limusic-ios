@@ -2,7 +2,9 @@
 # GPL-3.0. Noninteractive native CI tool preparation; never print the environment/secrets.
 set -euo pipefail
 test "$(uname -s)" = Darwin
-test "$(uname -m)" = arm64
+expected_arch="${1:-arm64}"
+case "$expected_arch" in arm64|x86_64) ;; *) exit 2 ;; esac
+test "$(uname -m)" = "$expected_arch"
 java -version
 if ! java -version 2>&1 | grep -Eq 'version "21([.]|")'; then
     echo 'JDK 21 required; select java: 21 in the CI environment.' >&2
