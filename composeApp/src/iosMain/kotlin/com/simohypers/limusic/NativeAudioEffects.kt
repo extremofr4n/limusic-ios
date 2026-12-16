@@ -64,6 +64,8 @@ fun integratedAudioCapabilities(): String = listOf(
 ).joinToString(";") { "${it.first}=${it.second}" }
 
 interface NativePlayerProbe {
+    val duration: Long
+    val ended: Boolean
     val position: Long
     val nextPosition: Long
     val index: Int
@@ -74,6 +76,7 @@ interface NativePlayerProbe {
     val standbyItem: AVPlayerItem?
     val standbyReady: Boolean
     val standbyUsesNativeQueue: Boolean
+    fun startSingle(url: String)
     fun start(url: String)
     fun enableReferenceEqualizer()
     fun pause()
@@ -89,6 +92,8 @@ interface NativePlayerProbe {
 fun createNativePlayerProbe(crossfade: Boolean, nativeQueue: Boolean): NativePlayerProbe {
     val probe = IosAudioAcceptanceProbe(crossfade, nativeQueue)
     return object : NativePlayerProbe {
+        override val duration get() = probe.duration
+        override val ended get() = probe.ended
         override val position get() = probe.position
         override val nextPosition get() = probe.nextPosition
         override val index get() = probe.index
@@ -99,6 +104,7 @@ fun createNativePlayerProbe(crossfade: Boolean, nativeQueue: Boolean): NativePla
         override val standbyItem get() = probe.standbyItem
         override val standbyReady get() = probe.standbyReady
         override val standbyUsesNativeQueue get() = probe.standbyUsesNativeQueue
+        override fun startSingle(url: String) = probe.startSingle(url)
         override fun start(url: String) = probe.start(url)
         override fun enableReferenceEqualizer() = probe.enableReferenceEqualizer()
         override fun pause() = probe.pause()

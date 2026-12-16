@@ -5,6 +5,7 @@ import com.simohypers.limusic.domain.data.model.browse.album.Track
 import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.domain.utils.Resource
 import kotlinx.coroutines.flow.Flow
+import kotlinx.datetime.LocalDateTime
 
 interface StreamRepository {
     suspend fun insertNewFormat(newFormat: NewFormatEntity)
@@ -20,6 +21,9 @@ interface StreamRepository {
         isVideo: Boolean,
         muxed: Boolean = false, // m3u8 or mp4 (both contain audio and video)
     ): Flow<String?>
+
+    /** Returns the exact URL and its timing from one extractor response. */
+    suspend fun resolveIosPlayback(settings: DataStoreManager, videoId: String, isVideo: Boolean): IosPlaybackSource?
 
     /** Resolves progressive AAC and its size together, without updating the playback URL cache. */
     suspend fun resolveOfflineAudio(settings: DataStoreManager, videoId: String): OfflineAudioSource?
@@ -77,3 +81,6 @@ data class PlaybackPing(
 
 /** A signed URL is private transport data and must never be logged. */
 class OfflineAudioSource(val url: String, val expectedBytes: Long?, val itag: Int)
+
+/** Timing is available only for bounded, progressive AAC. Never log this signed URL. */
+class IosPlaybackSource(val url: String, val aacEndMs: Long?, val itag: Int, val expiresAt: LocalDateTime?, val loudnessDb: Float?)

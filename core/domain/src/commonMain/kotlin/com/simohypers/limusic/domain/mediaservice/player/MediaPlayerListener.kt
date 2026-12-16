@@ -13,6 +13,8 @@ interface MediaPlayerListener {
 
     fun onIsPlayingChanged(isPlaying: Boolean) {}
 
+    fun onDurationChanged(durationMs: Long) {}
+
     // Default no-op so non-emitting implementors (e.g. the JVM adapter) don't have to override it.
     fun onSeeked(positionMs: Long) {}
 

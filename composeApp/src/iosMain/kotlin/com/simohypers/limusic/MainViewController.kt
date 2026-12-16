@@ -1,16 +1,26 @@
 package com.simohypers.limusic
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.window.ComposeUIViewController
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
-import coil3.network.ktor3.KtorNetworkFetcherFactory
+import coil3.memory.MemoryCache
+import coil3.network.NetworkClient
+import coil3.network.NetworkFetcher
+import coil3.network.NetworkRequest
+import coil3.network.NetworkResponse
+import coil3.network.ktor3.asNetworkClient
 import coil3.request.crossfade
 import com.eygraber.uri.Uri
 import com.simohypers.limusic.common.AppIdentity
+import com.simohypers.limusic.common.AppVisible
+import com.simohypers.limusic.common.Connectivity
 import com.simohypers.limusic.data.di.loader.loadAllModules
+import com.simohypers.limusic.data.mediaservice.retainedOfflineArtwork
 import com.simohypers.limusic.di.viewModelModule
 import com.simohypers.limusic.diagnostics.flushCrashReport
 import com.simohypers.limusic.diagnostics.installCrashReporter
@@ -22,7 +32,13 @@ import com.simohypers.limusic.logger.Logger
 import com.simohypers.limusic.logger.iosOsLogWriter
 import com.simohypers.limusic.network.platformHttpClient
 import com.simohypers.limusic.nowplaying.NowPlayingBridge
+import com.simohypers.limusic.utils.NetworkFirstInterceptor
 import com.simohypers.limusic.utils.appVersionName
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlin.time.TimeSource
 import com.simohypers.limusic.viewModel.SharedViewModel
 import kotlinx.cinterop.ExperimentalForeignApi
 import okio.FileSystem
@@ -63,8 +79,10 @@ fun MainViewController(): UIViewController {
 fun bootstrapExternalPlayback(): Boolean {
     if (!booted) {
         booted = true
+        ForegroundTrace.record("bootstrap_started")
         installCrashReporter(documentsSubdirectory("logs"))
         bootFailure = startLimusic()
+        ForegroundTrace.record(if (bootFailure == null) "bootstrap_ready" else "bootstrap_failed")
     }
     return bootFailure == null
 }
@@ -162,7 +180,11 @@ private fun recordSync(
 
 @Composable
 private fun BootContent() {
-    Logger.i(TAG, "first composition")
+    LaunchedEffect(Unit) {
+        AppVisible.state.collectLatest { active ->
+            if (active) withFrameNanos { ForegroundTrace.record("first_interactive_frame") }
+        }
+    }
     App()
 }
 
@@ -180,30 +202,67 @@ private fun errorViewController(error: Throwable): UIViewController {
 }
 
 private fun imageLoader(context: PlatformContext): ImageLoader =
-    ImageLoader
-        .Builder(context)
+    ImageLoader.Builder(context)
         .components {
-            add(object : coil3.intercept.Interceptor {
-                override suspend fun intercept(chain: coil3.intercept.Interceptor.Chain): coil3.request.ImageResult {
-                    val original = chain.request.data as? String ?: return chain.proceed()
-                    val local = com.simohypers.limusic.data.mediaservice.retainedOfflineArtwork(original)
-                        ?: return chain.proceed()
-                    val request = chain.request.newBuilder().data(local)
-                        .memoryCacheKey(chain.request.memoryCacheKey ?: original).build()
-                    val retained = chain.withRequest(request).proceed()
-                    // A missing/unsupported/corrupt optional image must not break online artwork.
-                    return if (retained is coil3.request.ErrorResult) chain.proceed() else retained
-                }
-            })
-            add(KtorNetworkFetcherFactory(httpClient = { platformHttpClient() }))
-        }.diskCache(
-            DiskCache
-                .Builder()
+            add(NetworkFirstInterceptor(
+                mayRefresh = { AppVisible.state.value && Connectivity.state.value.validated },
+                retainedArtwork = ::retainedOfflineArtwork,
+                cacheKey = ::publicArtworkCacheKey,
+                report = ForegroundTrace::artwork,
+                imageLoader = { SingletonImageLoader.get(context) },
+            ))
+            add(NetworkFetcher.Factory(networkClient = { ArtworkNetworkClient(platformHttpClient().asNetworkClient()) }))
+        }
+        .interceptorCoroutineContext(Dispatchers.IO)
+        .memoryCache { MemoryCache.Builder().maxSizeBytes(48L * 1024 * 1024).weakReferencesEnabled(false).build() }
+        .diskCache {
+            DiskCache.Builder()
                 .directory(cachesSubdirectory("image_cache").toPath())
                 .maxSizeBytes(512L * 1024 * 1024)
-                .build(),
-        ).crossfade(true)
+                .build()
+        }
+        .crossfade(false)
         .build()
+
+/** Only public video thumbnail paths have a stable identity independent of URL signing. */
+internal fun publicArtworkCacheKey(url: String): String {
+    val path = url.substringBefore('?')
+    if (!PUBLIC_VIDEO_THUMBNAIL.matches(path) || path == url) return url
+    val query = url.substringAfter('?').split('&').filterNot { it.substringBefore('=') in THUMBNAIL_SIGNATURE_KEYS }
+    return if (query.isEmpty()) path else "$path?${query.joinToString("&")}"
+}
+
+private val PUBLIC_VIDEO_THUMBNAIL = Regex("https?://i\\.ytimg\\.com/(?:vi|vi_webp)/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+")
+private val THUMBNAIL_SIGNATURE_KEYS = setOf("expire", "sig", "signature", "lsig")
+
+/** Coil's Ktor fetcher expresses a cache-only miss as an HTTP header. Stop it before Ktor. */
+internal class ArtworkNetworkClient(private val delegate: NetworkClient) : NetworkClient {
+    override suspend fun <T> executeRequest(request: NetworkRequest, block: suspend (NetworkResponse) -> T): T {
+        val cacheOnly = request.headers["Cache-Control"]?.split(',')?.any { it.trim().equals("only-if-cached", true) } == true
+        return if (cacheOnly) block(NetworkResponse(code = 504)) else delegate.executeRequest(request, block)
+    }
+}
+
+internal object ForegroundTrace {
+    private val began = MutableStateFlow(TimeSource.Monotonic.markNow())
+    private val firstArtwork = MutableStateFlow(false)
+
+    fun begin() {
+        began.value = TimeSource.Monotonic.markNow()
+        firstArtwork.value = false
+        record("will_enter_foreground")
+    }
+
+    fun record(stage: String) {
+        Logger.i("Foreground", "stage=$stage elapsed_ms=${began.value.elapsedNow().inWholeMilliseconds}")
+    }
+
+    fun artwork(source: String) {
+        if (AppVisible.state.value && source != "network_error" && firstArtwork.compareAndSet(false, true)) {
+            record("artwork_ready source=$source")
+        }
+    }
+}
 
 /** UIApplicationDelegate bridge: retained completion runs after native background events drain. */
 fun handleBackgroundDownloads(identifier: String, completion: BackgroundDownloadCompletion) {

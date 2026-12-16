@@ -34,6 +34,8 @@ class IosAudioAcceptanceProbe(crossfade: Boolean, nativeQueue: Boolean) {
         })
     }
     val position: Long get() = backend.currentPosition
+    val duration: Long get() = backend.duration
+    val ended: Boolean get() = backend.playbackState == PlayerConstants.STATE_ENDED
     val nextPosition: Long get() = backend.standbyPosition
     val index: Int get() = backend.currentMediaItemIndex
     val overlapping: Boolean get() = backend.overlapping
@@ -45,6 +47,8 @@ class IosAudioAcceptanceProbe(crossfade: Boolean, nativeQueue: Boolean) {
     fun start(url: String) = backend.setQueue(listOf(
         GenericMediaItem("native_fixture_first", url, GenericMediaMetadata.EMPTY),
         GenericMediaItem("native_fixture_second", url, GenericMediaMetadata.EMPTY)), 0, 0, true, true)
+    fun startSingle(url: String) = backend.setQueue(listOf(
+        GenericMediaItem("native_fixture_first", url, GenericMediaMetadata.EMPTY)), 0, 0, true, true)
     fun pause() = backend.pause()
     fun play() = backend.play()
     fun next() = backend.seekToNext()
@@ -68,6 +72,7 @@ private object FixturePreferences : DataStore<Preferences> {
 }
 
 private object LocalFixtureStreams : StreamRepository {
+    override suspend fun resolveIosPlayback(settings: DataStoreManager, videoId: String, isVideo: Boolean) = unexpectedLookup()
     override suspend fun resolveOfflineAudio(settings: DataStoreManager, videoId: String) = null
     private fun unexpectedLookup(): Nothing = error("Audio fixtures must use local file URLs")
 

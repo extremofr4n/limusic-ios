@@ -12,8 +12,8 @@ options:
   groupSortPosition: top
 settings:
   base:
-    MARKETING_VERSION: "0.3.0"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "0.3.1"
+    CURRENT_PROJECT_VERSION: "5"
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1,2"
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
@@ -109,6 +109,9 @@ targets:
     platform: iOS
     sources:
       - path: IntegrationTests
+        excludes: [Fixtures]
+      - path: IntegrationTests/Fixtures/overlong-aac.m4a
+        buildPhase: resources
       - path: AudioTestSupport
     dependencies:
       - target: Limusic

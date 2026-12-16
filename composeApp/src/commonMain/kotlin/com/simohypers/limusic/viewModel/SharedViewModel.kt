@@ -18,6 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.simohypers.limusic.expect.PLAYER_HAPTICS_KEY
 import com.simohypers.limusic.expect.playControlHaptic
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
@@ -28,7 +31,6 @@ import com.simohypers.limusic.common.Config.PLAYLIST_CLICK
 import com.simohypers.limusic.common.Config.SONG_CLICK
 import com.simohypers.limusic.common.LibraryChipType
 import com.simohypers.limusic.common.SELECTED_LANGUAGE
-import com.simohypers.limusic.common.STATUS_DONE
 import com.simohypers.limusic.domain.data.entities.DownloadState
 import com.simohypers.limusic.domain.data.entities.LocalPlaylistEntity
 import com.simohypers.limusic.domain.data.entities.LyricsEntity
@@ -141,10 +143,6 @@ class SharedViewModel(
     private val lyricsCanvasRepository: LyricsCanvasRepository,
     private val cacheRepository: CacheRepository,
 ) : BaseViewModel() {
-    var isFirstLiked: Boolean = false
-    var isFirstMiniplayer: Boolean = false
-    var isFirstSuggestions: Boolean = false
-
     private val appIdentity: AppIdentity by inject()
 
     private var _liked: MutableStateFlow<Boolean> = MutableStateFlow(false)
@@ -339,17 +337,6 @@ class SharedViewModel(
 //            controllerStateJob.join()
         }
 
-        runBlocking {
-            dataStoreManager.getString("miniplayer_guide").first().let {
-                isFirstMiniplayer = it != STATUS_DONE
-            }
-            dataStoreManager.getString("suggest_guide").first().let {
-                isFirstSuggestions = it != STATUS_DONE
-            }
-            dataStoreManager.getString("liked_guide").first().let {
-                isFirstLiked = it != STATUS_DONE
-            }
-        }
         // Signing in and switching channel pick up likes made elsewhere; so does coming back to
         // the app (MainActivity.onStart). The repository keeps it to once per 30 minutes.
         viewModelScope.launch {
@@ -1456,10 +1443,8 @@ class SharedViewModel(
     // Drives the Mix for you tab: YouTube hands an anonymous session no mixes at all.
     fun getYouTubeLoggedIn() = dataStoreManager.loggedIn
 
-    // Both start from the stored value, read once up front, so a cold start's first frame already
-    // has the user's theme instead of the defaults' crimson and dark. MainActivity's getString in
-    // onCreate has loaded the settings file by then, so the read is from memory.
-    val themeMode: StateFlow<String> = dataStoreManager.themeMode.stateInStored()
+    // Preferences can still be opening on a cold launch. Render with defaults while they load.
+    val themeMode: StateFlow<String> = dataStoreManager.themeMode.stateInStored(DataStoreManager.THEME_MODE_DARK)
 
     /** The Appearance page's picks; before the first one, the old colour settings carried over. */
     val appearance: StateFlow<Appearance> =
@@ -1468,9 +1453,9 @@ class SharedViewModel(
             dataStoreManager.themeColorSource,
             dataStoreManager.customThemeColor,
         ) { raw, source, hex -> Appearance.parse(raw, source, hex) }
-            .stateInStored()
+            .stateInStored(Appearance.parse(null, DataStoreManager.THEME_COLOR_DEFAULT, DataStoreManager.DEFAULT_THEME_COLOR_HEX))
 
-    private fun <T> Flow<T>.stateInStored(): StateFlow<T> = stateIn(viewModelScope, SharingStarted.Eagerly, runBlocking { first() })
+    private fun <T> Flow<T>.stateInStored(default: T): StateFlow<T> = stateIn(viewModelScope, SharingStarted.Eagerly, default)
 
     fun setAppearance(appearance: Appearance) {
         viewModelScope.launch {
@@ -1478,23 +1463,23 @@ class SharedViewModel(
         }
     }
 
-    val artworkColors: StateFlow<String> = dataStoreManager.artworkColors.stateInStored()
+    val artworkColors: StateFlow<String> = dataStoreManager.artworkColors.stateInStored(TRUE)
 
-    val flatProgressBar: StateFlow<Boolean> = dataStoreManager.getString(FLAT_PROGRESS_BAR).map { it == TRUE }.stateInStored()
+    val flatProgressBar: StateFlow<Boolean> = dataStoreManager.getString(FLAT_PROGRESS_BAR).map { it == TRUE }.stateInStored(false)
 
     fun setFlatProgressBar(on: Boolean) {
         viewModelScope.launch { dataStoreManager.putString(FLAT_PROGRESS_BAR, if (on) TRUE else "") }
     }
 
     // Off by default: the 56dp tab bar is a taste, not a fix, so existing users keep Material's 80dp.
-    val compactNavBar: StateFlow<Boolean> = dataStoreManager.getString(COMPACT_NAV_BAR).map { it == TRUE }.stateInStored()
+    val compactNavBar: StateFlow<Boolean> = dataStoreManager.getString(COMPACT_NAV_BAR).map { it == TRUE }.stateInStored(false)
 
     fun setCompactNavBar(on: Boolean) {
         viewModelScope.launch { dataStoreManager.putString(COMPACT_NAV_BAR, if (on) TRUE else "") }
     }
 
     /** The tab bar's tabs as `BottomNavScreen` keys in order, "" until the user first picks. */
-    val bottomBarTabs: StateFlow<String> = dataStoreManager.getString(BOTTOM_BAR_TABS).map { it.orEmpty() }.stateInStored()
+    val bottomBarTabs: StateFlow<String> = dataStoreManager.getString(BOTTOM_BAR_TABS).map { it.orEmpty() }.stateInStored("")
 
     fun setBottomBarTabs(keys: String) {
         viewModelScope.launch { dataStoreManager.putString(BOTTOM_BAR_TABS, keys) }
@@ -1505,17 +1490,21 @@ class SharedViewModel(
      * restored track's colour instead of the theme's accent while the queue and its cover load. Read
      * only when Save playback state is on, since otherwise no track comes back for it to belong to.
      */
-    var artworkColor: Color? =
-        runBlocking {
-            dataStoreManager
-                .getString(ARTWORK_COLOR)
-                .first()
-                ?.takeIf { dataStoreManager.saveStateOfPlayback.first() == TRUE }
-                ?.let(::parseThemeColorHex)
-        }
+    var artworkColor: Color? by mutableStateOf(null)
         private set
+    private var artworkColorChanged = false
+
+    init {
+        viewModelScope.launch {
+            val saved = dataStoreManager.getString(ARTWORK_COLOR).first()
+            if (dataStoreManager.saveStateOfPlayback.first() == TRUE && !artworkColorChanged) {
+                artworkColor = saved?.let(::parseThemeColorHex)
+            }
+        }
+    }
 
     fun setArtworkColor(color: Color?) {
+        artworkColorChanged = true
         if (color == artworkColor) return
         artworkColor = color
         viewModelScope.launch {

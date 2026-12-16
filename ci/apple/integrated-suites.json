@@ -16,7 +16,8 @@
     "suites": {
       "AudioRoutePickerTest": 2,
       "LyricsTranslationTest": 2,
-      "SpreadOverTest": 2
+      "SpreadOverTest": 2,
+      "ArtworkPersistenceTest": 2
     }
   },
   "romaji": {
@@ -29,7 +30,7 @@
   "offline": {
     "report": "core/data/build/test-results/iosSimulatorArm64Test",
     "suites": {
-      "IosOfflineStoreTest": 6,
+      "IosOfflineStoreTest": 7,
       "IosRestoreInventoryTest": 3,
       "IosOfflinePersistenceTest": 2
     }

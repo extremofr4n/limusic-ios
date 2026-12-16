@@ -1,8 +1,6 @@
 package com.simohypers.limusic.viewModel
 
 import androidx.lifecycle.viewModelScope
-import com.simohypers.limusic.common.SELECTED_LANGUAGE
-import com.simohypers.limusic.common.SUPPORTED_LANGUAGE
 import com.simohypers.limusic.domain.data.entities.SongEntity
 import com.simohypers.limusic.domain.data.model.home.HomeItem
 import com.simohypers.limusic.domain.data.model.library.LibraryOverview
@@ -25,11 +23,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -66,8 +64,6 @@ class HomeViewModel(
 
 
     val loading = MutableStateFlow<Boolean>(true)
-    private var regionCode: String = ""
-    private var language: String = ""
 
     private val _songEntity: MutableStateFlow<SongEntity?> = MutableStateFlow(null)
     val songEntity: StateFlow<SongEntity?> = _songEntity
@@ -87,10 +83,18 @@ class HomeViewModel(
             .flow(dataStoreManager)
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    private var libraryReadyReported = false
+
     /** Live counts for the Library collections pinned to Shortcuts. */
     val libraryOverview: StateFlow<LibraryOverview?> =
         commonRepository
             .getLibraryOverview()
+            .onEach {
+                if (!libraryReadyReported) {
+                    libraryReadyReported = true
+                    Logger.d("Foreground", "stage=library_ready surface=home")
+                }
+            }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val homeLayout: StateFlow<HomeLayout> =
@@ -108,6 +112,7 @@ class HomeViewModel(
         // session and the mood chip. Four collectors used to start a full reload each at launch.
         // The short debounce also lets a new sign-in reach the scraper before the reload asks.
         viewModelScope.launch {
+            var previousSession: String? = null
             combine(
                 dataStoreManager.location,
                 dataStoreManager.language,
@@ -116,7 +121,16 @@ class HomeViewModel(
             ) { location, lang, cookie, chip -> listOf(location, lang, cookie, chip) }
                 .distinctUntilChanged()
                 .debounce(300)
-                .collectLatest { (_, _, _, chip) -> getHomeItemList(chip) }
+                .collectLatest { (_, _, session, chip) ->
+                    if (previousSession != null && previousSession != session) {
+                        // A refreshed feed must not leave the previous account's items visible.
+                        homeJob?.cancel()
+                        _homeItemList.value = emptyList()
+                        _continuation.value = null
+                    }
+                    previousSession = session
+                    getHomeItemList(chip)
+                }
         }
         // The active saved account alone, as Settings shows it: name and photo are written once, at
         // sign-in, so a half-finished write or the feed's strapline can't blank the avatar.
@@ -129,14 +143,10 @@ class HomeViewModel(
     }
 
     fun getHomeItemList(params: String? = null) {
-        loading.value = true
-        _homeListState.value = ListState.LOADING
-        language =
-            runBlocking {
-                dataStoreManager.getString(SELECTED_LANGUAGE).first()
-                    ?: SUPPORTED_LANGUAGE.codes.first()
-            }
-        regionCode = runBlocking { dataStoreManager.location.first() }
+        if (_homeItemList.value.isEmpty()) {
+            loading.value = true
+            _homeListState.value = ListState.LOADING
+        }
         homeJob?.cancel()
         homeJob =
             viewModelScope.launch {
@@ -148,14 +158,13 @@ class HomeViewModel(
                     ).collect { home ->
                         when (home) {
                             is Resource.Success -> {
-                                _continuation.value = home.data?.first
-                                _homeItemList.value = home.data?.second ?: listOf()
+                                home.data?.let { (next, items) ->
+                                    _continuation.value = next
+                                    _homeItemList.value = items
+                                }
                             }
 
-                            else -> {
-                                _continuation.value = null
-                                _homeItemList.value = listOf()
-                            }
+                            else -> Unit // Keep the displayed feed usable during a failed refresh.
                         }
                         if (home is Resource.Error) {
                             showSnackBarErrorState.emit(home.message ?: "Unknown error")
@@ -188,6 +197,8 @@ class HomeViewModel(
     }
 
     fun getContinueHomeItem(continuation: String?) {
+        val currentFeed = homeJob
+        if (currentFeed?.isActive == true) return
         viewModelScope.launch {
             if (continuation.isNullOrEmpty()) {
                 _homeListState.value = ListState.PAGINATION_EXHAUST
@@ -201,6 +212,7 @@ class HomeViewModel(
                         getString(Res.string.view_count),
                         getString(Res.string.song),
                     ).collect { home ->
+                        if (currentFeed !== homeJob) return@collect
                         when (home) {
                             is Resource.Success -> {
                                 _continuation.value = home.data?.first

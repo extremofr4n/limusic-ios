@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1 hotfix candidate
+
+- Keep cached iOS artwork visible while refreshing. Decouple artwork lookup and streaming selection from download integrity recovery.
+- Carry the AAC rendition duration with the exact resolved URL and end playback at the corrected media boundary.
+- Record foreground, library, artwork and playback timing without including stream URLs.
+
+See the [iOS 0.3.1 device checks](docs/IOS-0.3.1.md).
+
 ## 0.3.0 development candidate
 
 - Added Lock Screen widgets, native Shortcuts, configurable artwork gestures and iOS player haptics.

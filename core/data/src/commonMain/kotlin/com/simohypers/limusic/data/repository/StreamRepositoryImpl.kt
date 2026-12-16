@@ -18,10 +18,12 @@ import com.simohypers.limusic.domain.data.player.HlsAudioFallbacks
 import com.simohypers.limusic.domain.data.player.LiveStreamRegistry
 import com.simohypers.limusic.domain.data.player.PlaybackRefusals
 import com.simohypers.limusic.domain.data.player.UnreachableStreams
+import com.simohypers.limusic.domain.data.player.progressiveAacEndHintMs
 import com.simohypers.limusic.domain.extension.isBefore
 import com.simohypers.limusic.domain.extension.now
 import com.simohypers.limusic.domain.extension.plusSeconds
 import com.simohypers.limusic.domain.manager.DataStoreManager
+import com.simohypers.limusic.domain.repository.IosPlaybackSource
 import com.simohypers.limusic.domain.repository.OfflineAudioSource
 import com.simohypers.limusic.domain.repository.PlaybackPing
 import com.simohypers.limusic.domain.repository.StreamRepository
@@ -53,7 +55,7 @@ internal class StreamRepositoryImpl(
             localDataSource.insertNewFormat(newFormat)
         }
 
-    override fun getNewFormat(videoId: String): Flow<NewFormatEntity?> = flow { emit(localDataSource.getNewFormat(videoId)) }.flowOn(Dispatchers.Main)
+    override fun getNewFormat(videoId: String): Flow<NewFormatEntity?> = flow { emit(localDataSource.getNewFormat(videoId)) }.flowOn(Dispatchers.IO)
 
     override suspend fun getFormatFlow(videoId: String) = localDataSource.getNewFormatAsFlow(videoId)
 
@@ -74,7 +76,11 @@ internal class StreamRepositoryImpl(
         resolveStream(settings, videoId, isDownloading = true, isVideo = false, muxed = false, offlineAudio = true)
             .first()?.let { OfflineAudioSource(it.url, it.bytes, it.itag) }
 
-    private class Resolution(val url: String, val itag: Int = 0, val bytes: Long? = null)
+    override suspend fun resolveIosPlayback(settings: DataStoreManager, videoId: String, isVideo: Boolean): IosPlaybackSource? =
+        resolveStream(settings, videoId, isDownloading = false, isVideo = isVideo, muxed = false)
+            .first()?.let { it.playback ?: IosPlaybackSource(it.url, null, it.itag, null, null) }
+
+    private class Resolution(val url: String, val itag: Int = 0, val bytes: Long? = null, val playback: IosPlaybackSource? = null)
 
     private fun resolveStream(
         dataStoreManager: DataStoreManager,
@@ -233,6 +239,17 @@ internal class StreamRepositoryImpl(
                             (if (muxed) ", HLS" else "") +
                             ", expires in ${response.streamingData?.expiresInSeconds}s",
                     )
+                    val catalogSeconds = response.videoDetails?.lengthSeconds?.toIntOrNull()?.takeIf { it > 0 }
+                    val isProgressiveAac = !isVideo && !muxed && format?.isAudio == true &&
+                        format.mimeType.substringBefore(';').trim() == "audio/mp4" &&
+                        format.url?.let { !youTube.isManifestUrl(it) } == true
+                    val aacEnd = if (isProgressiveAac) {
+                        progressiveAacEndHintMs(catalogSeconds, format?.approxDurationMs?.toLongOrNull())
+                    } else null
+                    val resolvedAt = now()
+                    val expiresAt = response.streamingData?.expiresInSeconds?.toLong()?.takeIf { it > 0L }
+                        ?.let { resolvedAt.plusSeconds(it) }
+                    val loudnessDb = response.playerConfig?.audioConfig?.loudnessDb?.toFloat()
                     insertNewFormat(
                         NewFormatEntity(
                             videoId = if (VIDEO_QUALITY.itags.contains(format?.itag)) "${MERGING_DATA_TYPE.VIDEO}$videoId" else videoId,
@@ -252,12 +269,12 @@ internal class StreamRepositoryImpl(
                             bitrate = format?.bitrate,
                             sampleRate = format?.audioSampleRate,
                             contentLength = format?.contentLength,
-                            loudnessDb =
-                                response.playerConfig
-                                    ?.audioConfig
-                                    ?.loudnessDb
-                                    ?.toFloat(),
-                            lengthSeconds = response.videoDetails?.lengthSeconds?.toInt(),
+                            loudnessDb = loudnessDb,
+                            // Preserve the Android catalog value. For iOS cache misses in the catalog,
+                            // round the rendition end up so a serialized row never trims the last sample.
+                            lengthSeconds = if (!playsWebmOpus && aacEnd != null) {
+                                ((aacEnd - 1) / 1000 + 1).takeIf { it <= Int.MAX_VALUE }?.toInt()
+                            } else catalogSeconds,
                             playbackTrackingVideostatsPlaybackUrl =
                                 response.playbackTracking?.videostatsPlaybackUrl?.baseUrl?.replace(
                                     "https://s.youtube.com",
@@ -274,7 +291,7 @@ internal class StreamRepositoryImpl(
                                     "https://music.youtube.com",
                                 ),
                             cpn = data.first,
-                            expiredTime = now().plusSeconds(response.streamingData?.expiresInSeconds?.toLong() ?: 0L),
+                            expiredTime = expiresAt ?: resolvedAt,
                             audioUrl = if (muxed) response.streamingData?.hlsManifestUrl else format?.url,
                             videoUrl = if (muxed) response.streamingData?.hlsManifestUrl else videoFormat?.url,
                         ),
@@ -287,7 +304,9 @@ internal class StreamRepositoryImpl(
                             else withCpn + "&range=0-${format.contentLength ?: 10000000}"
                         }
                     }
-                    emit(resolvedUrl?.let { Resolution(it) })
+                    emit(resolvedUrl?.let { url ->
+                        Resolution(url, playback = IosPlaybackSource(url, aacEnd, format?.itag ?: 0, expiresAt, loudnessDb))
+                    })
                 }.onFailure {
                     // Nothing came back (DNS, a dead socket, a timeout): the network's fault, not the song's.
                     if (it is IOException) UnreachableStreams.mark(videoId) else UnreachableStreams.clear(videoId)

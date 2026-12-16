@@ -24,7 +24,7 @@ struct LimusicApp: App {
                 ComposeRoot()
                     .ignoresSafeArea(.all)
                     .overlay {
-                        if #available(iOS 18.0, *) { LyricsTranslationSessionHost() }
+                        if #available(iOS 18.0, *) { LyricsTranslationSessionHost().allowsHitTesting(false) }
                     }
                     // limusic:// links (Discord sign-in redirect, shared tracks, room invites) reach the
                     // Kotlin router through MainViewControllerKt, which stores them until Compose is up.
