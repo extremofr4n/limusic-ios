@@ -83,4 +83,12 @@ data class PlaybackPing(
 class OfflineAudioSource(val url: String, val expectedBytes: Long?, val itag: Int)
 
 /** Timing is available only for bounded, progressive AAC. Never log this signed URL. */
-class IosPlaybackSource(val url: String, val aacEndMs: Long?, val itag: Int, val expiresAt: LocalDateTime?, val loudnessDb: Float?)
+class IosPlaybackSource(
+    val url: String,
+    val aacEndMs: Long?,
+    val itag: Int,
+    val expiresAt: LocalDateTime?,
+    val loudnessDb: Float?,
+    val extractorDurationMs: Long? = null,
+    val extractorCatalogSeconds: Int? = null,
+)

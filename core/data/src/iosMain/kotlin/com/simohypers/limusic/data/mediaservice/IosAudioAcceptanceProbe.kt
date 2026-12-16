@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.flowOf
  */
 class IosAudioAcceptanceProbe(crossfade: Boolean, nativeQueue: Boolean) {
     private val previous = IosPlayback.player
+    private val previousDurationOwner = IosPlayback.durationOwner
     private val backend = AvPlayerMediaPlayer(LocalFixtureStreams, DataStoreManagerImpl(FixturePreferences),
         fadeEnabledChanges = flowOf(if (crossfade) DataStoreManager.TRUE else DataStoreManager.FALSE),
         fadeDurationChanges = flowOf(1000),
@@ -61,7 +62,10 @@ class IosAudioAcceptanceProbe(crossfade: Boolean, nativeQueue: Boolean) {
     fun seek(positionMs: Long) = backend.seekTo(positionMs)
     fun close() {
         backend.release()
-        if (IosPlayback.player == null) IosPlayback.player = previous
+        if (IosPlayback.player == null) {
+            IosPlayback.player = previous
+            IosPlayback.durationOwner = previousDurationOwner
+        }
     }
 }
 

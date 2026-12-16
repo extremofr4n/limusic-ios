@@ -243,8 +243,9 @@ internal class StreamRepositoryImpl(
                     val isProgressiveAac = !isVideo && !muxed && format?.isAudio == true &&
                         format.mimeType.substringBefore(';').trim() == "audio/mp4" &&
                         format.url?.let { !youTube.isManifestUrl(it) } == true
+                    val extractorMs = format?.approxDurationMs?.toLongOrNull()?.takeIf { it > 0L }
                     val aacEnd = if (isProgressiveAac) {
-                        progressiveAacEndHintMs(catalogSeconds, format?.approxDurationMs?.toLongOrNull())
+                        progressiveAacEndHintMs(catalogSeconds, extractorMs)
                     } else null
                     val resolvedAt = now()
                     val expiresAt = response.streamingData?.expiresInSeconds?.toLong()?.takeIf { it > 0L }
@@ -305,7 +306,9 @@ internal class StreamRepositoryImpl(
                         }
                     }
                     emit(resolvedUrl?.let { url ->
-                        Resolution(url, playback = IosPlaybackSource(url, aacEnd, format?.itag ?: 0, expiresAt, loudnessDb))
+                        Resolution(url, playback = IosPlaybackSource(
+                            url, aacEnd, format?.itag ?: 0, expiresAt, loudnessDb, extractorMs, catalogSeconds,
+                        ))
                     })
                 }.onFailure {
                     // Nothing came back (DNS, a dead socket, a timeout): the network's fault, not the song's.

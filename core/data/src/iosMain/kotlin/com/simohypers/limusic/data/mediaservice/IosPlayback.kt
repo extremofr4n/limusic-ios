@@ -4,6 +4,7 @@ package com.simohypers.limusic.data.mediaservice
 
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.AVFoundation.AVPlayer
+import platform.AVFoundation.AVPlayerItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -16,6 +17,12 @@ import kotlinx.coroutines.flow.asStateFlow
 object IosPlayback {
     private val current = MutableStateFlow<AVPlayer?>(null)
     val players = current.asStateFlow()
+    internal var durationOwner: AvPlayerMediaPlayer? = null
+
+    /** Main-thread inspection of the same item used for playback. No resolution or I/O. */
+    fun durationReport(item: AVPlayerItem, catalogId: String?, catalogSeconds: Int?, songSeconds: Int?): String? =
+        durationOwner?.durationReport(item, catalogId, catalogSeconds, songSeconds)
+
     var player: AVPlayer?
         get() = current.value
         internal set(value) { current.value = value }

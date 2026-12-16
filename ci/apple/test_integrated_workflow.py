@@ -93,7 +93,7 @@ elif tool == "xcodebuild":
         if suite == "AudioRenderingPreflightTests" and case in {"audio-hang", "audio-launch-error"}:
             (result / "Staging").mkdir(parents=True)
             sys.exit(124 if case == "audio-hang" else 70)
-        count = {"NativeIntegrationTests": 3, "CrossfadeTests": 5, "WidgetPublisherTests": 3}.get(suite, 1)
+        count = {"NativeIntegrationTests": 4, "CrossfadeTests": 5, "WidgetPublisherTests": 3}.get(suite, 1)
         result.mkdir()
         (result / "Info.plist").touch()
         (result / "fixture.json").write_text(json.dumps(

@@ -147,6 +147,14 @@ internal object NowPlayingBridge {
         return performCommand("play") || playback.restoreQueueAndPlay()
     }
 
+    fun catalogTiming(): Triple<String, Int?, Int?>? {
+        val state = handler?.nowPlayingState?.value ?: return null
+        val id = state.mediaItem.mediaId.removePrefix("Video")
+        val song = state.songEntity?.takeIf { it.videoId == id }
+        val track = state.track?.takeIf { it.videoId == id }
+        return Triple(id, track?.durationSeconds, song?.durationSeconds)
+    }
+
     fun shortcutTrack(): String? {
         val state = handler?.nowPlayingState?.value ?: return null
         if (state.mediaItem.mediaId.isEmpty()) return null

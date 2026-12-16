@@ -14,5 +14,8 @@ sealed class Platform {
 
 expect fun getPlatform(): Platform
 
+/** Installed by the iOS host; the diagnostics screen is presented on the UI thread. */
+internal var openPlaybackDurationDiagnostics: (() -> Unit)? = null
+
 /** Phone maker, model and OS version, for the App log export. */
 expect fun deviceSummary(): String

@@ -177,6 +177,9 @@ private data class ResolvedStream(
     val fromFormatCache: Boolean = false,
     val loudnessDb: Float? = null,
     val signal: SignalMeasurement? = null,
+    val itag: Int? = null,
+    val extractorDurationMs: Long? = null,
+    val extractorCatalogSeconds: Int? = null,
 )
 
 /**
@@ -276,10 +279,11 @@ internal class AvPlayerMediaPlayer(
     private var lastBufferedPosition = 0L
     private var lastDuration = 0L
 
-    /** The catalog length of the current track, or 0 when it is unknown. */
+    /** Rendition endpoint hint, or 0 when unavailable. */
     private var expectedDurationMs = 0L
     private var audioTrackEndMs = 0L
     private var correctedEndMs: Long? = null
+    private var lastDurationCompletion: String? = null
 
     /** Guards [onEnded] against firing twice on the same item. */
     private var endHandled = false
@@ -407,6 +411,7 @@ internal class AvPlayerMediaPlayer(
             }
         }
         scope.launch { dataStoreManager.iosLoudnessTargetOffset.collect { loudnessTargetOffset = it; applyVolume() } }
+        IosPlayback.durationOwner = this
         IosPlayback.player = player
     }
 
@@ -676,6 +681,47 @@ internal class AvPlayerMediaPlayer(
             return correctedEndMs?.let(position::coerceAtMost) ?: position
         }
 
+    internal fun durationReport(item: AVPlayerItem, catalogId: String?, catalogSeconds: Int?, songSeconds: Int?): String? {
+        // A queue change can temporarily leave AVFoundation and the shared queue on different items.
+        if (item !== playerItem || item !== player.currentItem) return null
+        val stream = activeStream
+        val assetMs = itemDurationMs(item)
+        fun millis(value: Long?) = value?.takeIf { it > 0 }?.let { "$it ms" } ?: "Unavailable"
+        val id = currentMediaItem?.mediaId?.removePrefix(MERGING_DATA_TYPE.VIDEO)
+        val catalogMs = catalogSeconds?.takeIf { id != null && id == catalogId }?.toLong()?.times(1000)
+        val songMs = songSeconds?.takeIf { id != null && id == catalogId }?.toLong()?.times(1000)
+        val source = when {
+            stream?.offlineId != null -> "Offline download"
+            stream?.fromFormatCache == true -> "Cached stream"
+            stream?.expiresAt != null -> "Fresh stream"
+            else -> "Direct media"
+        }
+        val correction = when {
+            correctedEndMs != null -> "Applied"
+            assetMs <= 0L -> "Awaiting item duration"
+            audioTrackEndMs > 0L -> "No earlier audio presentation endpoint"
+            expectedDurationMs <= 0L -> "No independent endpoint hint"
+            else -> "Stream hint does not establish an earlier endpoint"
+        }
+        return listOf(
+            "Source: $source",
+            "Catalog duration: ${millis(catalogMs)}",
+            "Song record duration (may reflect player): ${millis(songMs)}",
+            "Extractor duration (selected rendition): ${millis(stream?.extractorDurationMs)}",
+            "Extractor video details duration: ${millis(stream?.extractorCatalogSeconds?.toLong()?.times(1000))}",
+            "Selected format itag: ${stream?.itag?.takeIf { it > 0 } ?: "Unavailable"}",
+            "AVPlayerItem duration: ${millis(assetMs)}",
+            "Endpoint hint used by player: ${millis(expectedDurationMs)}",
+            "Audio track endpoint used by player: ${millis(audioTrackEndMs)}",
+            "Effective playback endpoint: ${millis(lastDuration)}",
+            "Published playback position: $currentPosition ms",
+            "Requested playback speed: ${_playbackParameters.speed}",
+            "Duration correction: $correction",
+            "Logical completion recorded: $endHandled",
+            "Most recent item completion: ${lastDurationCompletion ?: "Unavailable"}",
+        ).joinToString("\n")
+    }
+
     override val duration: Long
         get() = lastDuration
 
@@ -811,6 +857,7 @@ internal class AvPlayerMediaPlayer(
         player.pause()
         player.replaceCurrentItemWithPlayerItem(null)
         releaseActiveLease()
+        if (IosPlayback.durationOwner === this) IosPlayback.durationOwner = null
         if (IosPlayback.player === player) IosPlayback.player = null
         items = emptyList()
         index = -1
@@ -1385,7 +1432,7 @@ internal class AvPlayerMediaPlayer(
                     cached.lengthSeconds?.takeIf { it > 0 }?.let { it * 1000L } ?: 0L
                 } else 0L,
                 expiresAt = cached.expiredTime,
-                fromFormatCache = true, loudnessDb = cached.loudnessDb,
+                fromFormatCache = true, loudnessDb = cached.loudnessDb, itag = cached.itag,
             )
             if (freshEnough(cachedStream)) {
                 logPlaybackStage("stream_cache_hit", "itag=${cached.itag}")
@@ -1409,7 +1456,11 @@ internal class AvPlayerMediaPlayer(
             if (cacheRenditions.size >= 24) cacheRenditions.remove(cacheRenditions.keys.first())
             cacheRenditions[cacheKey] = selectedItag to withoutRange(fresh.url).substringBefore("&cpn=")
         }
-        return ResolvedStream(withoutRange(fresh.url), fresh.aacEndMs ?: 0L, expiresAt = fresh.expiresAt, loudnessDb = fresh.loudnessDb)
+        return ResolvedStream(
+            withoutRange(fresh.url), fresh.aacEndMs ?: 0L, expiresAt = fresh.expiresAt, loudnessDb = fresh.loudnessDb,
+            itag = fresh.itag, extractorDurationMs = fresh.extractorDurationMs,
+            extractorCatalogSeconds = fresh.extractorCatalogSeconds,
+        )
     }
 
     /**
@@ -1637,7 +1688,7 @@ internal class AvPlayerMediaPlayer(
                 `object` = item,
                 queue = NSOperationQueue.mainQueue,
             ) {
-                if (playerItem === item) onEnded()
+                if (playerItem === item) onEnded("AVFoundation end notification")
             }
         // The other way an item stops: not an error status, just no more sound leaving the player.
         // AVFoundation posts this when the connection dies past the buffered part, and the item
@@ -1692,10 +1743,13 @@ internal class AvPlayerMediaPlayer(
         }
     }
 
-    private fun onEnded() {
+    private fun onEnded(source: String) {
         if (syncNativeBoundary()) return
         if (endHandled) return
         endHandled = true
+        val rawSeconds = CMTimeGetSeconds(player.currentTime())
+        val rawMs = rawSeconds.takeIf { it.isFinite() && it >= 0.0 }?.let { (it * 1000).roundToLong() }
+        lastDurationCompletion = "$source; position_ms=${rawMs ?: "unknown"} endpoint_ms=$lastDuration"
         val nextQueued = prepared?.takeIf { it.nativeQueue === player && it.slot == nextSlots().firstOrNull() }
         if (nextQueued != null && player.currentItem === playerItem) {
             player.advanceToNextItem()
@@ -1838,7 +1892,7 @@ internal class AvPlayerMediaPlayer(
         // A periodic observer also catches the corrected end if AVFoundation does not send its
         // notification (for example after a seek). All paths share the same one-shot transition.
         if (_playWhenReady && correctedEndMs?.let { position >= it } == true) {
-            onEnded()
+            onEnded("Corrected endpoint watchdog")
             return
         }
 

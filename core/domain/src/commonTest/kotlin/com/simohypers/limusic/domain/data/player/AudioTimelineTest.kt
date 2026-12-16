@@ -23,6 +23,12 @@ class AudioTimelineTest {
         assertNull(correctedAudioEndMs(291_420, 288_000, 291_420))
     }
 
+    @Test fun offlineCannotCorrectWhenTrackAndItemShareTheSameOverlongTimeline() {
+        // Both views of the same timestamp tables can include padding. Neither is decoded PCM.
+        assertNull(correctedAudioEndMs(containerMs = 4_000, renditionMs = 0, audioTrackEndMs = 4_000))
+        assertEquals(2_000L, correctedAudioEndMs(containerMs = 4_000, renditionMs = 0, audioTrackEndMs = 2_000))
+    }
+
     @Test fun doesNotTrimNormalRoundingOrInferAnEndFromMissingMediaData() {
         assertNull(correctedAudioEndMs(120_050, 119_980, 0))
         assertNull(correctedAudioEndMs(120_000, 0, 0))
