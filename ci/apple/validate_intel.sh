@@ -80,7 +80,7 @@ for attempt in 1 2; do
         _ "$output_dir/simulators.json" || status=$?
     if [ "$status" -eq 0 ]; then
         simulator="$(python3 "$pipeline_dir/validation.py" simulator "$output_dir/simulators.json" \
-            --sdk-version 26.0 2> "$output_dir/runtime-selection.log")" || simulator=''
+            --sdk-version "${LIMUSIC_IOS_SDK:-26.0}" 2> "$output_dir/runtime-selection.log")" || simulator=''
         break
     fi
     if [ "$attempt" -eq 2 ] || { [ "$status" -ne 124 ] && ! grep -Eiq 'CoreSimulatorService|CoreSimulator initialization' "$discovery_log"; }; then break; fi

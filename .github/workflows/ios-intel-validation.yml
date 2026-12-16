@@ -2,7 +2,19 @@ name: Intel iOS development IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      intel_image:
+        description: Standard Intel runner image
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-26-intel
+        default: macos-15-intel
   workflow_call:
+    inputs:
+      intel_image:
+        type: string
+        default: macos-15-intel
 
 permissions:
   contents: read
@@ -11,10 +23,11 @@ permissions:
 jobs:
   intel-ipa:
     # Standard GitHub-hosted Intel runner, free for this public repository.
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.intel_image == 'macos-26-intel' && 'macos-26-intel' || 'macos-15-intel' }}
     timeout-minutes: 130
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+      DEVELOPER_DIR: ${{ inputs.intel_image == 'macos-26-intel' && '/Applications/Xcode_26.5.app/Contents/Developer' || '/Applications/Xcode_26.0.1.app/Contents/Developer' }}
+      LIMUSIC_IOS_SDK: ${{ inputs.intel_image == 'macos-26-intel' && '26.5' || '26.0' }}
       LIMUSIC_NATIVE_OUTPUT: /tmp/limusic-intel-validation
       LIMUSIC_REVIEWED_SOURCE: 8fb8c21f73cb64b68397e5e1a33eb4b8c7b0ed4a
     steps:
@@ -34,8 +47,8 @@ jobs:
               ':(glob)**/src/**' ':(glob)iosApp/**'
             test -x "$DEVELOPER_DIR/usr/bin/xcodebuild"
             xcodebuild -version
-            test "$(xcrun --sdk iphoneos --show-sdk-version)" = '26.0'
-            test "$(xcrun --sdk iphonesimulator --show-sdk-version)" = '26.0'
+            test "$(xcrun --sdk iphoneos --show-sdk-version)" = "$LIMUSIC_IOS_SDK"
+            test "$(xcrun --sdk iphonesimulator --show-sdk-version)" = "$LIMUSIC_IOS_SDK"
             uname -m
             sw_vers
             sysctl hw.memsize
@@ -53,7 +66,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-xcode26.0.1-${{ hashFiles('gradle/libs.versions.toml') }}
+          key: konan-${{ runner.os }}-${{ runner.arch }}-xcode-sdk${{ env.LIMUSIC_IOS_SDK }}-${{ hashFiles('gradle/libs.versions.toml') }}
 
       - name: Install pinned Intel-compatible XcodeGen
         shell: bash

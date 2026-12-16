@@ -10,6 +10,13 @@ on:
         description: Run the Intel native validation fallback
         type: boolean
         default: false
+      intel_image:
+        description: Standard Intel runner image
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-26-intel
+        default: macos-15-intel
       configuration:
         description: Xcode configuration to build
         type: choice
@@ -30,6 +37,8 @@ jobs:
   intel-validation:
     if: inputs.intel_validation
     uses: ./.github/workflows/ios-intel-validation.yml
+    with:
+      intel_image: ${{ inputs.intel_image }}
 
   ipa:
     if: '!inputs.intel_validation'
