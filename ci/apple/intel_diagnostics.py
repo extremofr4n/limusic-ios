@@ -11,7 +11,9 @@ if not log.is_file():
 
 interesting = re.compile(
     r"error:|^e: |Execution failed|Could not (?:resolve|download)|No matching variant|"
-    r"^> | exceeded \d+s|tests? (?:failed|completed)|BUILD FAILED", re.IGNORECASE
+    r"^> | exceeded \d+s|tests? (?:failed|completed)|BUILD FAILED|"
+    r"^test_\w+ \(test_\w+_dsp\.|^Timeout \(0:00:30\)!|"
+    r'^\s+File "[^"]+_dsp\.py", line', re.IGNORECASE
 )
 ansi = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 urls = re.compile(r"https?://[^\s'\"<>]+")

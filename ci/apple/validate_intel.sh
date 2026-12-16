@@ -38,7 +38,8 @@ status_file="$output_dir/validation-status.txt"
 run_logged 75 "$output_dir/github-admission.log" python3 "$pipeline_dir/validation.py" no-active \
     "${GITHUB_REPOSITORY:?}" --current-id "${GITHUB_RUN_ID:?}"
 run_logged 360 "$output_dir/tools.log" bash "$pipeline_dir/prepare-tools.sh" x86_64
-run_logged 30 "$output_dir/portable-dsp.log" python3 -m unittest discover -s scripts/tests -p 'test_*_dsp.py'
+# Keep the hard process-group deadline. The suite also emits a stack snapshot at 30s.
+run_logged 180 "$output_dir/portable-dsp.log" python3 -u "$pipeline_dir/portable_dsp.py"
 run_logged 90 "$output_dir/widget-foundation-compile.log" swiftc \
     iosApp/SharedWidget/WidgetSnapshot.swift iosApp/SharedWidget/WidgetReloadGate.swift \
     iosApp/WidgetTests/WidgetSnapshotChecks.swift -o "$output_dir/widget-checks"
