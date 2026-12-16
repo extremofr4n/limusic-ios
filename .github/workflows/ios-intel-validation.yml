@@ -55,10 +55,43 @@ jobs:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ runner.arch }}-xcode26.0.1-${{ hashFiles('gradle/libs.versions.toml') }}
 
+      - name: Install pinned Intel-compatible XcodeGen
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/limusic-xcodegen.zip"
+          curl -fsSL --retry 2 --retry-max-time 150 --connect-timeout 15 --max-time 60 \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$archive"
+          printf '%s  %s\n' 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b "$archive" | shasum -a 256 -c
+          unzip -q "$archive" -d "$RUNNER_TEMP/limusic-xcodegen"
+          xcodegen_dir="$RUNNER_TEMP/limusic-xcodegen/xcodegen/bin"
+          "$xcodegen_dir/xcodegen" --version
+          printf '%s\n' "$xcodegen_dir" >> "$GITHUB_PATH"
+
       - name: Run Intel native validation and package an ARM64 IPA
         env:
           LIMUSIC_GITHUB_READ_TOKEN: ${{ github.token }}
-        run: bash ci/apple/validate_intel.sh
+        shell: bash
+        run: |
+          status=0
+          bash ci/apple/validate_intel.sh || status=$?
+          {
+            printf '## Intel validation\n\n'
+            if [ -f "$LIMUSIC_NATIVE_OUTPUT/validation-status.txt" ]; then
+              printf '\n```text\n'
+              cat "$LIMUSIC_NATIVE_OUTPUT/validation-status.txt"
+              printf '```\n'
+            fi
+            if [ -f "$LIMUSIC_NATIVE_OUTPUT/stages.tsv" ]; then
+              printf '\n| Stage | Exit status |\n| --- | --- |\n'
+              awk -F '\t' '{print "| " $1 " | " $2 " |"}' "$LIMUSIC_NATIVE_OUTPUT/stages.tsv"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            stage=$(tail -n 1 "$LIMUSIC_NATIVE_OUTPUT/stages.tsv" 2>/dev/null | cut -f 1 || true)
+            printf '::error::Intel validation exited %s. Last logged stage = %s.\n' "$status" "${stage:-startup}"
+          fi
+          exit "$status"
 
       - name: Upload the unsigned development IPA and checksum
         uses: actions/upload-artifact@v4
