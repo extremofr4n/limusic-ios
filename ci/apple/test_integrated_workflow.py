@@ -249,7 +249,12 @@ class IntegratedWorkflowTests(unittest.TestCase):
             self.assertNotIn('-only-testing:IntegratedNativeTests/EqualizerTests', logs)
             self.assertNotIn('-only-testing:IntegratedNativeTests/CrossfadeTests', logs)
         packages = list((output / 'ipa').glob('*.ipa'))
-        self.assertEqual(bool(packages), succeeds)
+        package_expected = succeeds or (mode == 'intel' and case == 'dependency-failure')
+        self.assertEqual(bool(packages), package_expected)
+        if package_expected and not succeeds:
+            manifest = (output / 'ipa/UNVERIFIED.txt').read_text()
+            self.assertIn('intel_core_native_tests=failed_or_incomplete', manifest)
+            self.assertIn('device_package_integrity=passed', manifest)
         self.assertEqual((output / 'ipa/SUCCESS.txt').exists(), succeeds and mode == 'full')
         if succeeds and mode == 'development':
             self.assertIn('UNVERIFIED', packages[0].name)

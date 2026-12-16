@@ -46,6 +46,30 @@ run_logged 30 "$output_dir/widget-foundation.log" "$output_dir/widget-checks"
 printf 'portable_dsp=passed\nwidget_foundation=passed\n' >> "$status_file"
 python3 "$pipeline_dir/verify_integrated.py" source .
 
+export LIMUSIC_GRADLE_HEAP=6g LIMUSIC_GRADLE_MAX_WORKERS=2
+(cd iosApp && run_logged 90 "$output_dir/xcodegen.log" xcodegen generate)
+run_logged 3600 "$output_dir/device-build.log" xcodebuild -project iosApp/Limusic.xcodeproj \
+    -scheme Limusic -configuration Debug -jobs 2 -sdk iphoneos -destination 'generic/platform=iOS' \
+    -derivedDataPath "$output_dir/device-build" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
+    CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" build
+app="$output_dir/device-build/Build/Products/Debug-iphoneos/Limusic.app"
+python3 "$pipeline_dir/verify_integrated.py" device "$app"
+
+package="$output_dir/package"
+mkdir -p "$package/Payload" "$package/publish"
+ipa="Limusic-iOS-v0.3.1-Intel-UNVERIFIED-${source_sha:0:12}.ipa"
+run_logged 90 "$output_dir/package-copy.log" ditto "$app" "$package/Payload/Limusic.app"
+python3 "$pipeline_dir/verify_integrated.py" device "$package/Payload/Limusic.app"
+(cd "$package" && run_logged 120 "$output_dir/package-zip.log" zip -qry "publish/$ipa" Payload)
+run_logged 90 "$output_dir/package-integrity.log" unzip -tq "$package/publish/$ipa"
+(cd "$package/publish" && shasum -a 256 "$ipa" > ipa-sha256.txt)
+printf 'device_package_integrity=passed\n' >> "$status_file"
+cp "$status_file" "$package/publish/UNVERIFIED.txt"
+mv "$package/publish" "$output_dir/ipa"
+# An independently verified device IPA can be inspected even if Intel test execution fails.
+# Recording the test status in the package never changes the failing workflow exit code.
+trap 'cp "$status_file" "$output_dir/ipa/UNVERIFIED.txt"' EXIT
+
 # Use the same numeric SDK/runtime family. One retry allows CoreSimulator's first startup.
 simulator=''
 for attempt in 1 2; do
@@ -66,9 +90,16 @@ done
 gradle=(./gradlew --no-daemon --no-configuration-cache --no-parallel --max-workers=2
     '-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -Dfile.encoding=UTF-8')
 if [ -n "$simulator" ] && run_logged 900 "$output_dir/simulator-boot.log" xcrun simctl bootstatus "$simulator" -b; then
-    run_logged 2400 "$output_dir/kotlin-intel.log" "${gradle[@]}" -PiosIntelSimulator=true \
-        "-PiosTestDeviceId=$simulator" :common:iosX64Test :lastfm:iosX64Test
-    python3 "$pipeline_dir/verify_integrated.py" x64-results . "$output_dir"
+    if ! run_logged 2400 "$output_dir/kotlin-intel.log" "${gradle[@]}" -PiosIntelSimulator=true \
+        "-PiosTestDeviceId=$simulator" :common:iosX64Test :lastfm:iosX64Test; then
+        python3 "$pipeline_dir/verify_integrated.py" x64-results . "$output_dir" || true
+        printf 'intel_core_native_tests=failed_or_incomplete\nindependent_audio_preflight=not_run\n' >> "$status_file"
+        exit 1
+    fi
+    if ! python3 "$pipeline_dir/verify_integrated.py" x64-results . "$output_dir"; then
+        printf 'intel_core_native_tests=failed_or_incomplete\nindependent_audio_preflight=not_run\n' >> "$status_file"
+        exit 1
+    fi
     printf 'intel_core_native_tests=passed\n' >> "$status_file"
     probe="$output_dir/audio-preflight"
     mkdir "$probe"
@@ -86,27 +117,11 @@ if [ -n "$simulator" ] && run_logged 900 "$output_dir/simulator-boot.log" xcrun 
     fi
     printf 'independent_audio_preflight=%s\n' "$(cat "$probe/status.txt")" >> "$status_file"
 else
-    run_logged 1800 "$output_dir/kotlin-intel.log" "${gradle[@]}" -PiosIntelSimulator=true \
-        :common:compileTestKotlinIosX64 :lastfm:compileTestKotlinIosX64
     printf 'intel_core_native_tests=not_run_simulator_unavailable\nindependent_audio_preflight=not_run_simulator_unavailable\n' >> "$status_file"
+    if ! run_logged 1800 "$output_dir/kotlin-intel.log" "${gradle[@]}" -PiosIntelSimulator=true \
+        :common:compileTestKotlinIosX64 :lastfm:compileTestKotlinIosX64; then
+        printf 'intel_core_test_compilation=failed\n' >> "$status_file"
+        exit 1
+    fi
+    printf 'intel_core_test_compilation=passed\n' >> "$status_file"
 fi
-
-export LIMUSIC_GRADLE_HEAP=6g LIMUSIC_GRADLE_MAX_WORKERS=2
-(cd iosApp && run_logged 90 "$output_dir/xcodegen.log" xcodegen generate)
-run_logged 3600 "$output_dir/device-build.log" xcodebuild -project iosApp/Limusic.xcodeproj \
-    -scheme Limusic -configuration Debug -jobs 2 -sdk iphoneos -destination 'generic/platform=iOS' \
-    -derivedDataPath "$output_dir/device-build" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
-    CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" build
-app="$output_dir/device-build/Build/Products/Debug-iphoneos/Limusic.app"
-python3 "$pipeline_dir/verify_integrated.py" device "$app"
-
-package="$output_dir/package"
-mkdir -p "$package/Payload" "$package/publish"
-ipa="Limusic-iOS-v0.3.1-Intel-UNVERIFIED-${source_sha:0:12}.ipa"
-run_logged 90 "$output_dir/package-copy.log" ditto "$app" "$package/Payload/Limusic.app"
-python3 "$pipeline_dir/verify_integrated.py" device "$package/Payload/Limusic.app"
-(cd "$package" && run_logged 120 "$output_dir/package-zip.log" zip -qry "publish/$ipa" Payload)
-run_logged 90 "$output_dir/package-integrity.log" unzip -tq "$package/publish/$ipa"
-(cd "$package/publish" && shasum -a 256 "$ipa" > ipa-sha256.txt)
-cp "$status_file" "$package/publish/UNVERIFIED.txt"
-mv "$package/publish" "$output_dir/ipa"

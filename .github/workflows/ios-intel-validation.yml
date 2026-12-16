@@ -69,12 +69,16 @@ jobs:
           printf '%s\n' "$xcodegen_dir" >> "$GITHUB_PATH"
 
       - name: Run Intel native validation and package an ARM64 IPA
+        id: validation
         env:
           LIMUSIC_GITHUB_READ_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           status=0
           bash ci/apple/validate_intel.sh || status=$?
+          if [ -f "$LIMUSIC_NATIVE_OUTPUT/ipa/ipa-sha256.txt" ]; then
+            printf 'ipa_ready=true\n' >> "$GITHUB_OUTPUT"
+          fi
           {
             printf '## Intel validation\n\n'
             if [ -f "$LIMUSIC_NATIVE_OUTPUT/validation-status.txt" ]; then
@@ -90,10 +94,14 @@ jobs:
           if [ "$status" -ne 0 ]; then
             stage=$(tail -n 1 "$LIMUSIC_NATIVE_OUTPUT/stages.tsv" 2>/dev/null | cut -f 1 || true)
             printf '::error::Intel validation exited %s. Last logged stage = %s.\n' "$status" "${stage:-startup}"
+            if [ -n "$stage" ]; then
+              python3 ci/apple/intel_diagnostics.py "$LIMUSIC_NATIVE_OUTPUT/$stage"
+            fi
           fi
           exit "$status"
 
       - name: Upload the unsigned development IPA and checksum
+        if: always() && steps.validation.outputs.ipa_ready == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: Limusic-iOS-v0.3.1-Intel-UNVERIFIED
