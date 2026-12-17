@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import XCTest
 import AVFoundation
+import ComposeApp
+import Foundation
 @testable import Limusic
 
 final class AudioCapabilityTests: XCTestCase {
@@ -164,6 +166,26 @@ final class CrossfadeTests: XCTestCase {
         XCTAssertEqual(probe.transitions, 2)
         XCTAssertTrue(probe.activeItem === expected)
         XCTAssertFalse(probe.overlapping)
+        XCTAssertNil(probe.error)
+    }
+
+    @MainActor func testOverlongAACEndsAtItsAudioTrackAndStopsOnce() async throws {
+        continueAfterFailure = false
+        assertIsolatedAudioHost()
+        let bundle = Bundle(for: CrossfadeTests.self)
+        // Two seconds of AAC in an MP4 whose movie header declares four seconds.
+        let url = try XCTUnwrap(bundle.url(forResource: "overlong-aac", withExtension: "m4a"))
+        let probe = NativeAudioEffectsKt.createNativePlayerProbe(crossfade: false, nativeQueue: false)
+        defer { probe.close(); try? AVAudioSession.sharedInstance().setActive(false) }
+        probe.startSingle(url: url.absoluteString)
+        try await waitForPlayback { probe.duration > 0 && probe.duration < 2_500 && probe.position > 0 }
+        XCTAssertEqual(Double(probe.duration), 2_000, accuracy: 80)
+        probe.seek(positionMs: 1_250)
+        try await waitForPlayback { probe.ended }
+        try await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertTrue(probe.ended)
+        XCTAssertEqual(probe.transitions, 1)
+        XCTAssertEqual(Double(probe.position), 2_000, accuracy: 120)
         XCTAssertNil(probe.error)
     }
 

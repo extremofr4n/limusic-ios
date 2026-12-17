@@ -14,6 +14,10 @@ import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import com.simohypers.limusic.logger.Logger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
@@ -21,8 +25,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlin.time.Clock
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
 /**
  * HTTP(S) images use cache for 24 hours. After that the cached copy still shows at once and a
@@ -33,9 +40,15 @@ import java.util.concurrent.ConcurrentHashMap
  * Stage each response under a temporary key in the SAME disk cache and promote it only after
  * decoding succeeds. This keeps a 404 or an undecodable 200 from replacing the offline fallback.
  */
+@OptIn(ExperimentalUuidApi::class)
 class NetworkFirstInterceptor(
     private val ttlMillis: Long = 24L * 60 * 60 * 1000,
-    private val nowMillis: () -> Long = { System.currentTimeMillis() },
+    private val nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val mayRefresh: () -> Boolean = { true },
+    private val retainedArtwork: suspend (String) -> String? = { null },
+    private val cacheKey: (String) -> String = { it },
+    private val refreshScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val report: (String) -> Unit = {},
     private val imageLoader: () -> ImageLoader,
 ) : Interceptor {
     init {
@@ -48,19 +61,24 @@ class NetworkFirstInterceptor(
     }
 
     private val requestLocks = mutableMapOf<String, RequestLock>()
-    private val refreshing = ConcurrentHashMap.newKeySet<String>()
+    private val refreshing = MutableStateFlow<Set<String>>(emptySet())
     private val registryMutex = Mutex()
+    private val refreshAttempts = linkedMapOf<String, Long>()
 
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
-        val request = chain.request
-        val url = request.data.toString()
+        val original = chain.request
+        val url = original.data.toString()
         if ((!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) ||
-            !request.networkCachePolicy.readEnabled
+            !original.networkCachePolicy.readEnabled
         ) {
             return chain.proceed()
         }
 
-        val diskKey = request.diskCacheKey ?: url
+        val diskKey = original.diskCacheKey ?: cacheKey(url)
+        val request = if (diskKey == url) original else original.newBuilder().diskCacheKey(diskKey)
+            .memoryCacheKey(original.memoryCacheKey ?: diskKey).build()
+        val refresh = request.extras[REFRESH_KEY] == true
+        if (!refresh) readCached(chain, request, diskKey)?.let { return it }
         // Serialize only requests for the same disk entry so promotion and RAM updates agree.
         // Remove the lock after its last user; browsing new URLs must not grow a permanent map.
         val requestLock = registryMutex.withLock {
@@ -68,7 +86,18 @@ class NetworkFirstInterceptor(
         }
         try {
             return requestLock.mutex.withLock {
-                loadWithTtl(chain, request, diskKey, refresh = request.extras[REFRESH_KEY] == true)
+                if (!refresh) {
+                    readCached(chain, request, diskKey)?.let { return@withLock it }
+                    retainedArtwork(url)?.let { local ->
+                        val retained = chain.withRequest(request.newBuilder().data(local)
+                            .memoryCacheKey(request.memoryCacheKey ?: url).build()).proceed()
+                        if (retained is SuccessResult) {
+                            report("offline_file")
+                            return@withLock retained.copy(request = request)
+                        }
+                    }
+                }
+                fetchAndStore(chain, request, diskKey)
             }
         } finally {
             withContext(NonCancellable) {
@@ -79,12 +108,11 @@ class NetworkFirstInterceptor(
         }
     }
 
-    private suspend fun loadWithTtl(
+    private suspend fun readCached(
         chain: Interceptor.Chain,
         request: ImageRequest,
         diskKey: String,
-        refresh: Boolean,
-    ): ImageResult {
+    ): SuccessResult? {
         val loader = imageLoader()
         val diskCache = loader.diskCache
         val cacheRequest = request.newBuilder()
@@ -108,16 +136,17 @@ class NetworkFirstInterceptor(
                 // Warming RAM from disk must carry the original age, not start a new TTL.
                 updateMemoryEntry(loader.memoryCache, cachedResult, cachedAtMillis = cachedAtMillis)
             }
-            if (isFresh(cachedAtMillis)) return cachedResult.copy(request = request)
-            if (!refresh) {
-                refreshInBackground(loader, chain, request, diskKey)
-                return cachedResult.copy(request = request)
-            }
+            if (!isFresh(cachedAtMillis) && mayRefresh()) refreshInBackground(loader, chain, request, diskKey)
+            report(if (cachedResult.dataSource == coil3.decode.DataSource.MEMORY_CACHE) "memory" else "disk")
+            return cachedResult.copy(request = request)
         }
+        return null
+    }
 
-        // Keep a successfully decoded stale image alive while refreshing. A failed refresh can
-        // return it even if another request evicts its disk entry in the meantime.
-        val temporaryKey = "coil-network-first:${UUID.randomUUID()}"
+    private suspend fun fetchAndStore(chain: Interceptor.Chain, request: ImageRequest, diskKey: String): ImageResult {
+        val loader = imageLoader()
+        val diskCache = loader.diskCache
+        val temporaryKey = "coil-artwork-refresh:${Uuid.random()}"
         val networkRequest = request.newBuilder()
             .memoryCachePolicy(if (request.memoryCachePolicy.writeEnabled) CachePolicy.WRITE_ONLY else CachePolicy.DISABLED)
             .diskCachePolicy(if (request.diskCachePolicy.writeEnabled) CachePolicy.WRITE_ONLY else CachePolicy.DISABLED)
@@ -137,18 +166,12 @@ class NetworkFirstInterceptor(
                     networkResult.diskCacheKey
                 }
                 updateMemoryEntry(loader.memoryCache, networkResult, temporaryKey, savedDiskKey, cachedAtMillis)
+                report("network")
                 return networkResult.copy(request = request, diskCacheKey = savedDiskKey)
             }
 
-            // Force the stale cache on failure without changing its age. Retry cache-only if it
-            // was initially missing, in case another producer filled it during the network attempt.
-            val fallbackResult = if (cachedResult is SuccessResult) cachedResult else chain.withRequest(cacheRequest).proceed()
-            return if (fallbackResult is SuccessResult) {
-                fallbackResult.copy(request = request)
-            } else {
-                // Keep the real network error, not the cache-only miss (usually HTTP 504).
-                (networkResult as ErrorResult).copy(request = request)
-            }
+            report("network_error")
+            return (networkResult as ErrorResult).copy(request = request)
         } catch (cancelled: CancellationException) {
             // The engine may have written RAM just before cancellation prevented it returning a
             // result. Drop only entries still pointing at this request's soon-to-be-deleted file.
@@ -174,25 +197,43 @@ class NetworkFirstInterceptor(
     }
 
     /** Fires the network leg as its own request; one at a time per image. */
-    private fun refreshInBackground(
+    private suspend fun refreshInBackground(
         loader: ImageLoader,
         chain: Interceptor.Chain,
         request: ImageRequest,
         diskKey: String,
     ) {
-        if (!refreshing.add(diskKey)) return
+        val now = nowMillis()
+        val tryRefresh = registryMutex.withLock {
+            val last = refreshAttempts[diskKey]
+            if (last != null && now - last in 0L until 300_000L) false else {
+                refreshAttempts.remove(diskKey)
+                if (refreshAttempts.size >= 256) refreshAttempts.remove(refreshAttempts.keys.first())
+                refreshAttempts[diskKey] = now
+                true
+            }
+        }
+        if (!tryRefresh) return
+        // Bound simultaneous refresh work and never make a cache hit queue behind it.
+        while (true) {
+            val pending = refreshing.value
+            if (diskKey in pending || pending.size >= 4) return
+            if (refreshing.compareAndSet(pending, pending + diskKey)) break
+        }
         val refreshRequest = request.newBuilder()
             .target(null)
-            .listener(
-                onCancel = { refreshing.remove(diskKey) },
-                onError = { _, _ -> refreshing.remove(diskKey) },
-                onSuccess = { _, _ -> refreshing.remove(diskKey) },
-            )
+            .listener(null)
             // The caller's size resolver belongs to its view; the size it settled on keeps the RAM key.
             .size(chain.size)
             .apply { extras[REFRESH_KEY] = true }
             .build()
-        loader.enqueue(refreshRequest)
+        refreshScope.launch {
+            try {
+                withTimeoutOrNull(12_000) { loader.execute(refreshRequest) }
+            } finally {
+                refreshing.update { it - diskKey }
+            }
+        }
     }
 
     private fun isFresh(cachedAtMillis: Long?): Boolean {

@@ -40,6 +40,19 @@ class EvidenceTests(unittest.TestCase):
             "com.apple.CoreSimulator.SimRuntime.tvOS-27-0": [device("iPhone invalid", "tv")],
         }}), "newest")
 
+    def test_intel_simulator_matches_selected_xcode_sdk(self):
+        data = {"devices": {
+            "com.apple.CoreSimulator.SimRuntime.iOS-26-0": [
+                {"name": "iPhone 16", "udid": "older", "isAvailable": True}],
+            "com.apple.CoreSimulator.SimRuntime.iOS-26-5": [
+                {"name": "iPhone 17", "udid": "matching", "isAvailable": True}],
+            "com.apple.CoreSimulator.SimRuntime.iOS-26-6": [
+                {"name": "iPhone 17 Pro", "udid": "newer", "isAvailable": True}],
+        }}
+        self.assertEqual(v.simulator(data, "26.5"), "matching")
+        with self.assertRaisesRegex(ValueError, "26.4"):
+            v.simulator(data, "26.4")
+
     def test_missing_or_pre_ios16_simulator_fails(self):
         for data in ({"devices": {}}, {"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-15-0": [
             {"name": "iPhone", "udid": "old", "isAvailable": True}]}}):

@@ -1,7 +1,13 @@
 package com.simohypers.limusic.nowplaying
 
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.toBitmap
+import com.simohypers.limusic.ForegroundTrace
+import com.simohypers.limusic.publicArtworkCacheKey
 import com.simohypers.limusic.common.AppVisible
-import com.simohypers.limusic.data.mediaservice.retainedOfflineArtwork
 import com.simohypers.limusic.domain.data.player.LiveStreamRegistry
 import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.domain.mediaservice.handler.MediaPlayerHandler
@@ -9,9 +15,6 @@ import com.simohypers.limusic.domain.mediaservice.handler.PlayerEvent
 import com.simohypers.limusic.domain.mediaservice.handler.SimpleMediaState
 import com.simohypers.limusic.expect.toUIImage
 import com.simohypers.limusic.logger.Logger
-import com.simohypers.limusic.network.platformHttpClient
-import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsBytes
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -21,6 +24,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.mp.KoinPlatform.getKoin
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image as SkiaImage
 import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioSessionInterruptionNotification
 import platform.AVFAudio.AVAudioSessionInterruptionOptionKey
@@ -36,7 +41,6 @@ import platform.CoreGraphics.CGSizeMake
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
-import platform.Foundation.NSURL
 import platform.MediaPlayer.MPChangePlaybackPositionCommandEvent
 import platform.MediaPlayer.MPMediaItemArtwork
 import platform.MediaPlayer.MPMediaItemPropertyAlbumTitle
@@ -143,6 +147,14 @@ internal object NowPlayingBridge {
         return performCommand("play") || playback.restoreQueueAndPlay()
     }
 
+    fun catalogTiming(): Triple<String, Int?, Int?>? {
+        val state = handler?.nowPlayingState?.value ?: return null
+        val id = state.mediaItem.mediaId.removePrefix("Video")
+        val song = state.songEntity?.takeIf { it.videoId == id }
+        val track = state.track?.takeIf { it.videoId == id }
+        return Triple(id, track?.durationSeconds, song?.durationSeconds)
+    }
+
     fun shortcutTrack(): String? {
         val state = handler?.nowPlayingState?.value ?: return null
         if (state.mediaItem.mediaId.isEmpty()) return null
@@ -228,8 +240,8 @@ internal object NowPlayingBridge {
                 ?: item.metadata.artist
         val album = song?.albumName ?: track?.album?.name ?: item.metadata.albumTitle
         val durationSeconds =
-            song?.durationSeconds?.takeIf { it > 0 }?.toDouble()
-                ?: (h.getPlayerDuration() / 1000.0).takeIf { it > 0.0 }
+            (h.getPlayerDuration() / 1000.0).takeIf { it > 0.0 }
+                ?: song?.durationSeconds?.takeIf { it > 0 }?.toDouble()
                 ?: 0.0
         val elapsed = (h.getProgress() / 1000.0).coerceAtLeast(0.0)
         val playing = control.isPlaying
@@ -238,7 +250,10 @@ internal object NowPlayingBridge {
         val queue = h.queueData.value?.data?.listTracks.orEmpty()
         val queueIndex = h.currentSongIndex.value
 
-        refreshArtwork(h, song?.thumbnails ?: track?.thumbnails?.lastOrNull()?.url ?: item.metadata.artworkUri)
+        refreshArtwork(
+            h, song?.thumbnails ?: track?.thumbnails?.lastOrNull()?.url ?: item.metadata.artworkUri,
+            deferLoad = !playing && h.getPlayerDuration() <= 0L && h.simpleMediaState.value is SimpleMediaState.Loading,
+        )
         widgetObserver?.update(title, artist, widgetImage, playing, elapsed, durationSeconds, rate, liveActivityEnabled)
 
         val info: MutableMap<Any?, Any> =
@@ -263,20 +278,30 @@ internal object NowPlayingBridge {
     private fun refreshArtwork(
         h: MediaPlayerHandler,
         url: String?,
+        deferLoad: Boolean = false,
     ) {
         val normalized = url?.takeIf { it.isNotBlank() }?.replaceFirst("http://", "https://")
         if (normalized == artworkUrl) return
         artworkJob?.cancel()
-        artworkUrl = normalized
-        artwork = null
-        widgetImage = null
-        if (normalized == null) return
+        if (normalized?.let(::publicArtworkCacheKey) != artworkUrl?.let(::publicArtworkCacheKey)) {
+            artwork = null
+            widgetImage = null
+        }
+        artworkUrl = normalized.takeUnless { deferLoad }
+        if (normalized == null || deferLoad) return
         artworkJob = scope.launch {
             val image = withContext(Dispatchers.Default) {
                 try {
-                    val localImage = retainedOfflineArtwork(requireNotNull(url))
-                        ?.let { NSURL.URLWithString(it) }?.path?.let { UIImage.imageWithContentsOfFile(it) }
-                    localImage ?: platformHttpClient().get(normalized).bodyAsBytes().toUIImage()
+                    val context = PlatformContext.INSTANCE
+                    val request = ImageRequest.Builder(context).data(normalized).size(512).build()
+                    val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: return@withContext null
+                    val image = SkiaImage.makeFromBitmap(result.image.toBitmap(result.image.width, result.image.height))
+                    try {
+                        val encoded = image.encodeToData(EncodedImageFormat.PNG) ?: return@withContext null
+                        try { encoded.bytes.toUIImage() } finally { encoded.close() }
+                    } finally {
+                        image.close()
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -399,8 +424,9 @@ internal object NowPlayingBridge {
             `object` = UIApplication.sharedApplication,
             queue = NSOperationQueue.mainQueue,
         ) {
+            ForegroundTrace.record("did_become_active")
             AppVisible.state.value = true
-            handler?.let(::publish)
+            scope.launch { handler?.let(::publish) }
         }
         center.addObserverForName(
             name = UIApplicationWillResignActiveNotification,
@@ -429,7 +455,7 @@ internal object NowPlayingBridge {
             `object` = UIApplication.sharedApplication,
             queue = NSOperationQueue.mainQueue,
         ) {
-            Logger.i(TAG, "foregrounded")
+            ForegroundTrace.begin()
         }
         center.addObserverForName(
             name = UIApplicationDidReceiveMemoryWarningNotification,

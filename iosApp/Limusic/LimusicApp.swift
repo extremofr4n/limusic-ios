@@ -8,6 +8,8 @@ import ComposeApp
 struct LimusicApp: App {
     @UIApplicationDelegateAdaptor(DownloadAppDelegate.self) private var downloadDelegate
 
+    @StateObject private var durationDiagnostics = DurationDiagnosticsPresentation()
+
     static var isAudioTestHost: Bool {
         #if DEBUG && targetEnvironment(simulator)
         ProcessInfo.processInfo.environment["LIMUSIC_AUDIO_TEST_HOST"] == "1"
@@ -24,7 +26,13 @@ struct LimusicApp: App {
                 ComposeRoot()
                     .ignoresSafeArea(.all)
                     .overlay {
-                        if #available(iOS 18.0, *) { LyricsTranslationSessionHost() }
+                        if #available(iOS 18.0, *) { LyricsTranslationSessionHost().allowsHitTesting(false) }
+                    }
+                    .onAppear {
+                        PlaybackDurationDiagnosticsKt.installPlaybackDurationDiagnostics(presenter: durationDiagnostics)
+                    }
+                    .sheet(isPresented: $durationDiagnostics.isPresented) {
+                        DurationDiagnosticsView()
                     }
                     // limusic:// links (Discord sign-in redirect, shared tracks, room invites) reach the
                     // Kotlin router through MainViewControllerKt, which stores them until Compose is up.
@@ -52,6 +60,7 @@ struct ComposeRoot: UIViewControllerRepresentable {
         if #available(iOS 18.0, *) {
             NativeLyricsTranslationKt.installLyricsTranslator(host: OnDeviceLyricsTranslator.shared)
         }
+        PlaybackDurationDiagnosticsKt.installPlaybackTimingAnalyzer(analyzer: PlaybackTimingHost.shared)
         NativeAudioEffectsKt.installNativeSignalAnalyzer(analyzer: NativeSignalHost.shared)
         NativeAudioEffectsKt.installNativeEqualizer(renderer: NativeEqualizerHost.shared)
         context.coordinator.widgetToken = NowPlayingBridgeKt.setNowPlayingWidgetObserver(observer: WidgetSnapshotPublisher.shared)

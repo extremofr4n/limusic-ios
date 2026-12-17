@@ -739,6 +739,7 @@
     <string name="share_lyrics_permission_denied">Storage permission is needed to save the image</string>
     <string name="move_to_play_next">Move to play next</string>
     <string name="report_problem">Report a problem</string>
+    <string name="playback_duration_diagnostics">Playback duration diagnostics</string>
     <string name="report_bug">Report a bug</string>
     <string name="report_bug_description">Opens the bug form on GitHub with your version and phone filled in, and copies the app log for you to paste. Cookies, tokens, signed links and IP addresses are taken out first.</string>
     <string name="report_bug_copied">App log copied. Paste it into the App log box on the form.</string>

@@ -21,10 +21,12 @@ import xml.etree.ElementTree as ET
 args = sys.argv[1:]
 tool = Path(sys.argv[0]).name
 case = os.environ["MOCK_CASE"]
+intel = os.environ["MOCK_MODE"] == "intel"
+report_target = "iosX64Test" if intel else "iosSimulatorArm64Test"
 with open(os.environ["MOCK_TRACE"], "a") as log:
     log.write(f"{tool} {args}\n")
 if tool == "uname":
-    print("Darwin" if args == ["-s"] else "arm64")
+    print("Darwin" if args == ["-s"] else ("x86_64" if intel else "arm64"))
 elif tool == "git":
     print("0" * 40)
 elif tool == "java":
@@ -40,14 +42,14 @@ elif tool == "gradlew":
     if case == "dependency-failure":
         sys.exit(1)
     for plan in json.loads(Path("ci/apple/integrated-suites.json").read_text()).values():
-        report = Path(plan["report"])
+        report = Path(plan["report"]).with_name(report_target)
         report.mkdir(parents=True, exist_ok=True)
         for suite, count in plan["suites"].items():
             document = ET.Element("testsuite", tests=str(count), failures="0", errors="0", skipped="0")
             for number in range(count):
                 ET.SubElement(document, "testcase", classname=suite, name=f"test{number}")
             ET.ElementTree(document).write(report / f"TEST-{suite}.xml")
-    report = Path("core/domain/build/test-results/iosSimulatorArm64Test")
+    report = Path("core/domain/build/test-results") / report_target
     report.mkdir(parents=True, exist_ok=True)
     (report / "TEST-Domain.xml").write_text('<testsuite tests="1" failures="0" errors="0" skipped="0"/>')
 elif tool == "xcrun":
@@ -91,7 +93,7 @@ elif tool == "xcodebuild":
         if suite == "AudioRenderingPreflightTests" and case in {"audio-hang", "audio-launch-error"}:
             (result / "Staging").mkdir(parents=True)
             sys.exit(124 if case == "audio-hang" else 70)
-        count = {"NativeIntegrationTests": 3, "CrossfadeTests": 4, "WidgetPublisherTests": 3}.get(suite, 1)
+        count = {"NativeIntegrationTests": 4, "CrossfadeTests": 5, "WidgetPublisherTests": 3}.get(suite, 1)
         result.mkdir()
         (result / "Info.plist").touch()
         (result / "fixture.json").write_text(json.dumps(
@@ -164,6 +166,14 @@ class IntegratedWorkflowTests(unittest.TestCase):
             with self.subTest(mode=mode, case=case), tempfile.TemporaryDirectory() as directory:
                 self.check_workflow(Path(directory), mode, case, succeeds)
 
+    def test_intel_device_artifact_requires_its_supported_checks(self):
+        for case, succeeds in (
+            ('pass', True), ('audio-hang', True), ('preflight-build-failure', True),
+            ('boot-timeout', True), ('dependency-failure', False), ('device-link-failure', False),
+        ):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                self.check_workflow(Path(directory), 'intel', case, succeeds)
+
     def check_workflow(self, root, mode, case, succeeds):
         source = root / 'source'
         source.mkdir()
@@ -194,16 +204,20 @@ class IntegratedWorkflowTests(unittest.TestCase):
         trace = root / 'trace.log'
         env = os.environ | dict(
             PATH=f'{tools}:{os.environ["PATH"]}', LIMUSIC_NATIVE_OUTPUT=str(output),
-            MOCK_CASE=case, MOCK_TRACE=str(trace), CM_COMMIT='0' * 40,
+            MOCK_CASE=case, MOCK_TRACE=str(trace), MOCK_MODE=mode, GITHUB_REPOSITORY='fixture/limusic',
+            GITHUB_RUN_ID='1', LIMUSIC_REVIEWED_SOURCE='0' * 40, CM_COMMIT='0' * 40,
             GRADLE_USER_HOME=str(root / 'gradle'), KONAN_DATA_DIR=str(root / 'konan'),
         )
+        command = ['bash', str(source / 'ci/apple/validate_intel.sh')] if mode == 'intel' else [
+            'bash', str(source / 'ci/apple/validate_integrated.sh'), str(source), mode,
+        ]
         result = subprocess.run(
-            ['bash', str(source / 'ci/apple/validate_integrated.sh'), str(source), mode],
+            command, cwd=source,
             env=env, text=True, capture_output=True, timeout=30,
         )
         self.assertEqual(result.returncode == 0, succeeds, result.stdout + result.stderr)
         logs = trace.read_text()
-        if case.startswith('discovery-'):
+        if mode != 'intel' and case.startswith('discovery-'):
             attempts = 2 if case in {'discovery-timeout', 'discovery-initializing', 'discovery-exhausted'} else 1
             self.assertEqual(logs.count("xcrun ['simctl', 'list', 'devices'"), attempts)
             self.assertEqual(logs.count("sleep ['5']"), attempts - 1)
@@ -216,7 +230,7 @@ class IntegratedWorkflowTests(unittest.TestCase):
             else:
                 self.assertNotIn("'bootstatus'", logs)
                 self.assertNotIn('gradlew', logs)
-        if case == 'boot-timeout':
+        if mode != 'intel' and case == 'boot-timeout':
             self.assertIn('simulator-boot.log (limit 900s)', result.stdout)
             self.assertEqual(logs.count("xcrun ['simctl', 'bootstatus'"), 1)
             self.assertNotIn('gradlew', logs)
@@ -235,7 +249,12 @@ class IntegratedWorkflowTests(unittest.TestCase):
             self.assertNotIn('-only-testing:IntegratedNativeTests/EqualizerTests', logs)
             self.assertNotIn('-only-testing:IntegratedNativeTests/CrossfadeTests', logs)
         packages = list((output / 'ipa').glob('*.ipa'))
-        self.assertEqual(bool(packages), succeeds)
+        package_expected = succeeds or (mode == 'intel' and case == 'dependency-failure')
+        self.assertEqual(bool(packages), package_expected)
+        if package_expected and not succeeds:
+            manifest = (output / 'ipa/UNVERIFIED.txt').read_text()
+            self.assertIn('intel_core_native_tests=failed_or_incomplete', manifest)
+            self.assertIn('device_package_integrity=passed', manifest)
         self.assertEqual((output / 'ipa/SUCCESS.txt').exists(), succeeds and mode == 'full')
         if succeeds and mode == 'development':
             self.assertIn('UNVERIFIED', packages[0].name)
@@ -243,7 +262,22 @@ class IntegratedWorkflowTests(unittest.TestCase):
             self.assertIn('simulator_audio_preflight=not_run', manifest)
             self.assertIn('equalizer_rendering=not_run\ncrossfade_rendering=not_run', manifest)
             self.assertIn('phase_2_device_acceptance=unverified', manifest)
-        if succeeds:
+        if succeeds and mode == 'intel':
+            self.assertIn('ARCHS=arm64', logs)
+            self.assertNotIn('-scheme Limusic -sdk iphonesimulator', logs)
+            manifest = (output / 'ipa/UNVERIFIED.txt').read_text()
+            self.assertIn('equalizer_rendering=not_run', manifest)
+            self.assertIn('integrated_app_xctest=not_run_missing_x86_64_dependencies', manifest)
+            if case == 'boot-timeout':
+                self.assertIn('intel_core_native_tests=not_run_simulator_unavailable', manifest)
+                self.assertIn(':lastfm:compileTestKotlinIosX64', logs)
+            else:
+                self.assertIn(':lastfm:iosX64Test', logs)
+                self.assertIn('ARCHS=x86_64', logs)
+                statuses = {'pass': 'passed', 'audio-hang': 'timed_out',
+                            'preflight-build-failure': 'not_run_probe_build_unavailable'}
+                self.assertIn(f'independent_audio_preflight={statuses[case]}', manifest)
+        if succeeds and mode != 'intel':
             self.assertIn(':lastfm:iosSimulatorArm64Test', logs)
         if succeeds:
             subprocess.run(['shasum', '-a', '256', '-c', 'ipa-sha256.txt'],
@@ -258,5 +292,5 @@ class IntegratedWorkflowTests(unittest.TestCase):
             'swift-result-error': 'swift-features/WidgetPublisherTests/xcresulttool.log',
             'packaging-failure': 'xcode-device.log',
         }.get(case)
-        if expected_log and not succeeds:
+        if expected_log and not succeeds and mode != 'intel':
             self.assertTrue((output / expected_log).exists(), result.stdout + result.stderr)

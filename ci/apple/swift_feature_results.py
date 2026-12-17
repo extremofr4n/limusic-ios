@@ -7,12 +7,12 @@ import sys
 PREFLIGHT = 'AudioRenderingPreflightTests'
 RENDERING = {'EqualizerTests', 'CrossfadeTests'}
 REQUIRED = {
-    'NativeIntegrationTests': 3,
+    'NativeIntegrationTests': 4,
     'OfflineCompletionTests': 1,
     'AudioCapabilityTests': 1,
     'EqualizerDSPTests': 1,
     'EqualizerTests': 1,
-    'CrossfadeTests': 4,
+    'CrossfadeTests': 5,
     'WidgetPublisherTests': 3,
 }
 

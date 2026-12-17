@@ -233,7 +233,6 @@ internal class MediaServiceHandlerImpl(
 
     // List of Specific variables
 
-    private var skipSilent = false
 
     /** Written by the equalizer-type collector; read on the player's thread by [shouldOpenOrCloseEqualizerIntent]. */
     @Volatile
@@ -311,6 +310,7 @@ internal class MediaServiceHandlerImpl(
     /** Bumped by every load the user starts; a network answer for an older one is dropped. */
     private var generation = 0L
     private var selectionVersion = 0L
+    private var repeatChanged = false
     private var queuePageJob: Job? = null
     private var queuePageEpoch = -1L
     private var songRadioJob: Job? = null
@@ -352,7 +352,6 @@ internal class MediaServiceHandlerImpl(
         loadJob = Job()
         songEntityJob = Job()
         getFormatJob = Job()
-        skipSilent = runBlocking { dataStoreManager.skipSilent.first() == TRUE }
         // Collected rather than read once like the settings around it: the equalizer is adjusted
         // while music is playing, and a curve that only takes effect after a restart is useless
         // for judging what you just changed.
@@ -396,10 +395,10 @@ internal class MediaServiceHandlerImpl(
                 }
         }
         _nowPlaying.value = player.currentMediaItem
-        if (runBlocking { dataStoreManager.saveStateOfPlayback.first() } == TRUE) {
-            Logger.d(TAG, "SaveStateOfPlayback TRUE")
-            val repeatKey = runBlocking { dataStoreManager.repeatKey.first() }
-            Logger.d(TAG, "Repeat: $repeatKey")
+        coroutineScope.launch {
+            if (dataStoreManager.saveStateOfPlayback.first() != TRUE) return@launch
+            val repeatKey = dataStoreManager.repeatKey.first()
+            if (repeatChanged) return@launch
             val restoredRepeatMode =
                 when (repeatKey) {
                     DataStoreManager.REPEAT_ONE -> PlayerConstants.REPEAT_MODE_ONE
@@ -864,6 +863,7 @@ internal class MediaServiceHandlerImpl(
             PlayerEvent.Shuffle -> toggleShuffle()
 
             PlayerEvent.Repeat -> {
+                repeatChanged = true
                 when (player.repeatMode) {
                     PlayerConstants.REPEAT_MODE_OFF -> {
                         player.repeatMode = PlayerConstants.REPEAT_MODE_ALL
@@ -1813,6 +1813,12 @@ internal class MediaServiceHandlerImpl(
             Logger.d("ServiceHandler", "Handler released successfully. Scope active: ${coroutineScope.isActive}")
         } catch (e: Exception) {
             Logger.e("ServiceHandler", "Error during release ${e.message}")
+        }
+    }
+
+    override fun onDurationChanged(durationMs: Long) {
+        if (player.playbackState == PlayerConstants.STATE_READY) {
+            _simpleMediaState.value = SimpleMediaState.Ready(durationMs)
         }
     }
 

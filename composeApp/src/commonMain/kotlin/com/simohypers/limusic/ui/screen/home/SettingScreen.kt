@@ -1,5 +1,7 @@
 package com.simohypers.limusic.ui.screen.home
 
+import com.simohypers.limusic.openPlaybackDurationDiagnostics
+import limusic.composeapp.generated.resources.playback_duration_diagnostics
 import com.simohypers.limusic.common.IOS_ALBUM_REPLAY_GAIN
 import limusic.composeapp.generated.resources.album_replay_gain
 import com.simohypers.limusic.common.IOS_AUTOMIX
@@ -2248,6 +2250,13 @@ fun SettingScreen(
                             )
                         }
                         SettingGroup(title = stringResource(Res.string.report_problem)) {
+                            if (getPlatform() == Platform.iOS) {
+                                SettingItem(
+                                    title = stringResource(Res.string.playback_duration_diagnostics),
+                                    navigates = true,
+                                    onClick = { openPlaybackDurationDiagnostics?.invoke() },
+                                )
+                            }
                             SettingItem(
                                 title = stringResource(Res.string.report_bug),
                                 subtitle = stringResource(Res.string.report_bug_description),

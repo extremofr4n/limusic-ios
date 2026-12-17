@@ -109,6 +109,7 @@ fun Track.toGenericMediaItem(): GenericMediaItem {
                 artist = artistName,
                 albumTitle = this.album?.name,
                 artworkUri = thumbUrl,
+                catalogDurationSeconds = durationSeconds,
                 description = if (isSong) MERGING_DATA_TYPE.SONG else MERGING_DATA_TYPE.VIDEO,
             ),
         customCacheKey = this.videoId,

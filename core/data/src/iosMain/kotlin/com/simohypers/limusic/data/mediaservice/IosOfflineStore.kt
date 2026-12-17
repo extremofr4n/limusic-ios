@@ -20,11 +20,16 @@ import platform.Foundation.*
 /** All callers run on background workers. Lock covers integrity checks, receipts and leases. */
 internal object IosOfflineStore {
     private val lock = NSRecursiveLock()
+    private val artworkLock = NSLock()
     private val audioRevision = MutableStateFlow(0L)
     val playbackRevision = audioRevision.asStateFlow()
     private inline fun <T> guarded(block: () -> T): T {
         lock.lock()
         try { return block() } finally { lock.unlock() }
+    }
+    private inline fun <T> withArtworkLock(block: () -> T): T {
+        artworkLock.lock()
+        try { return block() } finally { artworkLock.unlock() }
     }
     private val fs = FileSystem.SYSTEM
     private var artworkReady = false
@@ -155,11 +160,12 @@ internal object IosOfflineStore {
         verifiedPath(id)
     }
 
-    /** A possible local source. Acquisition still verifies the receipt before AVPlayer sees it. */
-    fun hasCandidate(id: String): Boolean = guarded {
-        if (!isSafeOfflineId(id)) return@guarded false
-        tryMigrateLegacy(id)
-        fs.exists(file(id, "receipt")) && fs.exists(file(id, "m4a"))
+    /** A probe only. Keeping it outside the integrity lock lets streaming start during recovery.
+     * Acquisition verifies the receipt and can migrate a legacy file before AVPlayer sees it.
+     */
+    fun hasCandidate(id: String): Boolean {
+        if (!isSafeOfflineId(id)) return false
+        return (fs.exists(file(id, "receipt")) && fs.exists(file(id, "m4a"))) || fs.exists(legacyRoot / "$id.m4a")
     }
 
     private fun legacyIds(directory: Path): List<String> =
@@ -218,15 +224,44 @@ internal object IosOfflineStore {
         if (NSFileManager.defaultManager.linkItemAtPath(source, lease.toString(), null))
             lease.toString() else null
     }
+    data class TimedLease(val path: String, val identity: String?, val decodedEndMs: Long?)
+
+    /** The verified bytes, timing receipt and lease must all come from the same file revision. */
+    fun acquireForPlayback(id: String): TimedLease? = guarded {
+        val path = acquire(id) ?: return@guarded null
+        val identity = analysisIdentity(id)
+        val decodedEndMs = if (identity == null) null else runCatching {
+            val sidecar = file(id, "timing")
+            require((fs.metadata(sidecar).size ?: 0L) in 1..256)
+            val fields = fs.read(sidecar) { readUtf8() }.split('\n')
+            require(fields.size == 3 && fields[0] == "1" && fields[1] == identity)
+            fields[2].toLong().takeIf { it in 1..3_600_000L }
+        }.getOrNull()
+        TimedLease(path, identity, decodedEndMs)
+    }
+
+    fun storeDecodedEndpoint(id: String, identity: String, endpointMs: Long) = guarded {
+        if (endpointMs !in 1..3_600_000L || analysisIdentity(id) != identity) return@guarded
+        val temporary = file(id, "timing.tmp")
+        try {
+            fs.write(temporary) { writeUtf8("1\n$identity\n$endpointMs") }
+            fs.atomicMove(temporary, file(id, "timing"))
+        } finally {
+            fs.delete(temporary, mustExist = false)
+        }
+    }
+
     fun release(path: String) = guarded {
         val lease = path.toPath()
         require(lease.parent == root / "leases")
         fs.delete(lease, mustExist = false)
     }
-    fun completed(): List<String> = guarded {
+    fun completed(): List<String> {
         legacyIds(legacyRoot).forEach(::tryMigrateLegacy)
-        fs.list(root).filter { it.name.endsWith(".receipt") }
-            .map { it.name.removeSuffix(".receipt") }.filter { verifiedPath(it) != null }
+        val ids = fs.list(root).filter { it.name.endsWith(".receipt") }.map { it.name.removeSuffix(".receipt") }
+        // Verify each receipt under lock so it cannot change, but let playback take a lease
+        // between tracks. Browsing and streamed selections do not need this lock at all.
+        return ids.filter { id -> guarded { verifiedPath(id) != null } }
     }
     fun allIds(): List<String> = guarded {
         val canonicalIds = fs.list(root).filter { !fs.metadata(it).isDirectory }
@@ -248,7 +283,7 @@ internal object IosOfflineStore {
         require(isSafeOfflineId(id))
         audioRevision.value++
         fs.delete(legacyRoot / "$id.m4a", mustExist = false)
-        listOf("legacy-migration", "pending", "pending.tmp", "receipt", "receipt.tmp", "part", "transfer.m4a", "m4a", "signal.json", "signal.tmp", "art", "art.url", "art.tmp", "art.url.tmp")
+        listOf("legacy-migration", "pending", "pending.tmp", "receipt", "receipt.tmp", "part", "transfer.m4a", "m4a", "signal.json", "signal.tmp", "timing", "timing.tmp", "art", "art.url", "art.tmp", "art.url.tmp")
             .forEach { fs.delete(file(id, it), mustExist = false) }
         refreshArtwork()
     }
@@ -262,14 +297,16 @@ internal object IosOfflineStore {
         fs.atomicMove(file(id, "art.url.tmp"), file(id, "art.url"))
         refreshArtwork()
     }
-    fun artworkPathFor(url: String): String? = guarded {
-        if (!artworkReady) refreshArtwork()
+    fun artworkPathFor(url: String): String? = withArtworkLock {
+        if (!artworkReady) updateArtworkIndex()
         artworkIndex[url]?.takeIf {
             val path = NSURL.URLWithString(it)?.path
             path != null && fs.exists(path.toPath())
         }
     }
-    fun refreshArtwork() = guarded {
+    fun refreshArtwork() = withArtworkLock { updateArtworkIndex() }
+
+    private fun updateArtworkIndex() {
         artworkIndex = fs.list(root).filter { it.name.endsWith(".art.url") }.mapNotNull {
             val id = it.name.removeSuffix(".art.url")
             if (!isSafeOfflineId(id)) return@mapNotNull null

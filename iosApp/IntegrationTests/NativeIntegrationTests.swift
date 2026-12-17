@@ -1,4 +1,5 @@
 import AppIntents
+import AVFoundation
 import XCTest
 import UIKit
 @testable import Limusic
@@ -34,6 +35,20 @@ final class NativeIntegrationTests: XCTestCase {
         XCTAssertNotNil(controller.viewIfLoaded?.window)
         XCTAssertGreaterThan(controller.view.bounds.width, 0)
         XCTAssertGreaterThan(controller.view.bounds.height, 0)
+    }
+
+    func testDurationDiagnosticsDecodeLocalAudioWithoutAnAudioRoute() async throws {
+        let url = try XCTUnwrap(Bundle(for: NativeIntegrationTests.self).url(forResource: "overlong-aac", withExtension: "m4a"))
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let report = await DurationMediaInspection.decodeOffMain(asset)
+        let prefix = "Decoded audio duration (PCM frames): "
+        let line = try XCTUnwrap(report.split(separator: "\n").first { $0.hasPrefix(prefix) })
+        let milliseconds = try XCTUnwrap(Int(line.dropFirst(prefix.count).dropLast(3)))
+        XCTAssertEqual(Double(milliseconds), 2_000, accuracy: 80)
+        XCTAssertFalse(report.contains(url.path))
+        let verified = await DurationMediaInspection.decodeLocal(asset)
+        let endpoint = try XCTUnwrap(verified).endpointMs
+        XCTAssertEqual(Double(endpoint), 2_000, accuracy: 80)
     }
 
     @MainActor func testBlankSavedQueueShortcutRejectsPlayback() async throws {

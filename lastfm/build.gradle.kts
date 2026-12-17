@@ -17,7 +17,11 @@ kotlin {
 
     // iOS targets: this module is common Kotlin plus okio and Ktor, both multiplatform.
     iosArm64()
-    iosSimulatorArm64()
+    if (providers.gradleProperty("iosIntelSimulator").orNull == "true") {
+        iosX64 {
+            providers.gradleProperty("iosTestDeviceId").orNull?.let { testRuns["test"].deviceId = it }
+        }
+    } else iosSimulatorArm64()
 
     sourceSets {
         commonMain {

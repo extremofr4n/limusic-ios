@@ -138,6 +138,7 @@ kotlin {
 
             // Coil
             api(libs.coil.compose)
+            implementation(libs.coil.network.core)
             api(libs.kmpalette.core)
             api(libs.kmpalette.network)
             implementation(libs.materialkolor)

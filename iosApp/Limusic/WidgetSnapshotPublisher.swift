@@ -24,6 +24,7 @@ final class WidgetSnapshotPublisher: NSObject, NowPlayingWidgetObserver {
     private var lastPlaying = false
     private var lastPosition: Double?
     private var lastRate: Double?
+    private var lastDuration: Double?
     private var lastWrite = Date.distantPast
     private var artworkDate: Date?
     private var reloadGate = WidgetReloadGate()
@@ -73,10 +74,11 @@ final class WidgetSnapshotPublisher: NSObject, NowPlayingWidgetObserver {
         let now = input.capturedAt
         let observed = input.elapsed.isFinite ? input.elapsed : 0
         let rate = input.rate.isFinite ? input.rate : 0
+        let duration = input.duration.isFinite ? input.duration : 0
         let predicted = (lastPosition ?? 0) + (lastPlaying ? now.timeIntervalSince(lastWrite) * (lastRate ?? 0) : 0)
         let discontinuity = lastPosition != nil && abs(predicted - observed) > 10
         guard title != lastTitle || artist != lastArtist || artwork !== lastImage || playing != lastPlaying ||
-            lastRate != rate || discontinuity || now.timeIntervalSince(lastWrite) >= WidgetSnapshot.lifetime / 2 else { return }
+            lastRate != rate || lastDuration != duration || discontinuity || now.timeIntervalSince(lastWrite) >= WidgetSnapshot.lifetime / 2 else { return }
         let files = FileManager.default
         guard let container = files.containerURL(forSecurityApplicationGroupIdentifier: WidgetSnapshot.group) else {
             return
@@ -87,7 +89,7 @@ final class WidgetSnapshotPublisher: NSObject, NowPlayingWidgetObserver {
         do {
             if let snapshot = WidgetSnapshot(title: title, artist: artist,
                                              artwork: artwork.flatMap(thumbnail), playing: playing, date: now,
-                                             position: observed, duration: input.duration, rate: rate) {
+                                             position: observed, duration: duration, rate: rate) {
                 try files.createDirectory(at: folder, withIntermediateDirectories: true)
                 var values = URLResourceValues()
                 values.isExcludedFromBackup = true
@@ -111,6 +113,7 @@ final class WidgetSnapshotPublisher: NSObject, NowPlayingWidgetObserver {
         lastPlaying = playing
         lastPosition = observed
         lastRate = rate
+        lastDuration = duration
         lastWrite = now
         requestReload(now: now)
     }

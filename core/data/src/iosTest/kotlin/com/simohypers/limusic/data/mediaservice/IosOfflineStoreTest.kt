@@ -3,12 +3,50 @@
 package com.simohypers.limusic.data.mediaservice
 
 import kotlin.test.*
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import platform.Foundation.*
 import okio.FileSystem
 import okio.Path.Companion.toPath
 
 /** Receipt integrity tests, not proof of AVAsset decoding/background-session behavior. */
 class IosOfflineStoreTest {
+    @Test fun foregroundArtworkAndStreamingProbeDoNotWaitForIntegrityRecovery() = runBlocking {
+        val id = "offline_inventory_lock_fixture"
+        val directory = NSTemporaryDirectory().toPath() / NSUUID().UUIDString
+        val fs = FileSystem.SYSTEM
+        fs.createDirectories(directory)
+        fs.write(directory / "$id.m4a") { writeUtf8("fixture") }
+        val verifying = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val timedOut = MutableStateFlow(false)
+        val recovery = launch(Dispatchers.IO) {
+            IosOfflineStore.migrateLegacy(id, directory) {
+                verifying.complete(Unit)
+                // Bound the wait even if a regression puts these readers behind the same lock.
+                timedOut.value = runBlocking { withTimeoutOrNull(4_000) { release.await() } } == null
+                false
+            }
+        }
+        try {
+            withTimeout(4_000) { verifying.await() }
+            assertFalse(IosOfflineStore.hasCandidate("streamed_song_fixture"))
+            assertNull(IosOfflineStore.artworkPathFor("https://example.invalid/artwork"))
+            assertFalse(timedOut.value, "Foreground reads waited for the offline integrity lock")
+        } finally {
+            release.complete(Unit)
+            recovery.join()
+            IosOfflineStore.remove(id)
+            fs.deleteRecursively(directory)
+        }
+    }
+
     @Test fun migratedLegacyDownloadSurvivesInterruptedPromotionAndReplays() {
         val id = "legacy_download_fixture"
         val fs = FileSystem.SYSTEM
@@ -53,6 +91,40 @@ class IosOfflineStoreTest {
             assertFalse(fs.exists(held[1].toPath()))
         } finally { held.forEach(IosOfflineStore::release); IosOfflineStore.remove(id) }
     }
+    @Test fun decodedTimingIsBoundToTheVerifiedFileAndCannotSurviveReplacement() {
+        val id = "offline_timing_identity_fixture"
+        val held = mutableListOf<String>()
+        val fs = FileSystem.SYSTEM
+        IosOfflineStore.remove(id)
+        try {
+            fun commit(payload: String) {
+                val partial = IosOfflineStore.file(id, "part")
+                fs.write(partial) { writeUtf8(payload) }
+                IosOfflineStore.commit(id, partial)
+            }
+            commit("first file")
+            val original = assertNotNull(IosOfflineStore.acquireForPlayback(id))
+            held += original.path
+            assertNull(original.decodedEndMs)
+            val identity = assertNotNull(original.identity)
+            IosOfflineStore.storeDecodedEndpoint(id, identity, 126_826)
+            val cached = assertNotNull(IosOfflineStore.acquireForPlayback(id))
+            held += cached.path
+            assertEquals(126_826L, cached.decodedEndMs)
+
+            commit("new file")
+            IosOfflineStore.storeDecodedEndpoint(id, identity, 126_826)
+            val replaced = assertNotNull(IosOfflineStore.acquireForPlayback(id))
+            held += replaced.path
+            assertNotEquals(identity, replaced.identity)
+            assertNull(replaced.decodedEndMs)
+            assertEquals("first file", fs.read(original.path.toPath()) { readUtf8() })
+        } finally {
+            held.forEach(IosOfflineStore::release)
+            IosOfflineStore.remove(id)
+        }
+    }
+
     @Test fun generatedMediaDirectoryIsExcludedFromBackup() {
         val root = IosOfflineStore.file("backup_test_fixture", "part").parent!!
         val values = NSURL.fileURLWithPath(root.toString())

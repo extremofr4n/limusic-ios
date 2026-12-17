@@ -23,7 +23,7 @@ kotlin {
     // files (watchConnectivity, DownloadFolder) stay in androidMain and are wired by the Android
     // entry point. The iOS entry point supplies its own connectivity watcher.
     iosArm64()
-    iosSimulatorArm64 {
+    (if (providers.gradleProperty("iosIntelSimulator").orNull == "true") iosX64() else iosSimulatorArm64()).apply {
         providers.gradleProperty("iosTestDeviceId").orNull?.let { testRuns["test"].deviceId = it }
     }
 

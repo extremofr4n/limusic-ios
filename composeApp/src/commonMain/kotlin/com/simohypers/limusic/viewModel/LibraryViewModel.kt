@@ -9,6 +9,7 @@ import com.simohypers.limusic.domain.library.PlaylistFolder
 import com.simohypers.limusic.domain.library.SmartPlaylist
 import com.simohypers.limusic.domain.library.readLibraryOrganization
 import com.simohypers.limusic.domain.library.LIBRARY_ORGANIZATION_KEY
+import com.simohypers.limusic.logger.Logger
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -222,7 +223,10 @@ class LibraryViewModel(
             }
         }
         viewModelScope.launch {
-            commonRepository.getLibraryOverview().collect { _libraryOverview.value = it }
+            commonRepository.getLibraryOverview().collect {
+                if (_libraryOverview.value == null) Logger.d("Foreground", "stage=library_ready surface=library")
+                _libraryOverview.value = it
+            }
         }
     }
 

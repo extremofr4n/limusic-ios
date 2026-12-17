@@ -6,6 +6,17 @@ name: iOS IPA
 on:
   workflow_dispatch:
     inputs:
+      intel_validation:
+        description: Run the Intel native validation fallback
+        type: boolean
+        default: false
+      intel_image:
+        description: Standard Intel runner image
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-26-intel
+        default: macos-15-intel
       configuration:
         description: Xcode configuration to build
         type: choice
@@ -16,13 +27,21 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ios-ipa-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  intel-validation:
+    if: inputs.intel_validation
+    uses: ./.github/workflows/ios-intel-validation.yml
+    with:
+      intel_image: ${{ inputs.intel_image }}
+
   ipa:
+    if: '!inputs.intel_validation'
     # Intel macOS, not the 7 GB arm64 runner: the standard macos-15-intel VM has 14 GB and is
     # still free for public repositories. Kotlin/Native cross-compiles the device slice
     # (iosArm64) from x86_64; only iosSimulatorArm64 needs Apple Silicon, and this job never
