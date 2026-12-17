@@ -23,6 +23,9 @@ struct DurationDiagnosticsView: View {
     @State private var inspection: Task<Void, Never>?
     @State private var inspecting = false
     @State private var copied = false
+    @State private var lastInspection: String?
+    @State private var itemRevision = 0
+    @State private var lastInspectionRevision: Int?
 
     private var report: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
@@ -36,7 +39,12 @@ struct DurationDiagnosticsView: View {
         \(liveReport)
 
         \(mediaReport)
+        \(previousInspection.map { "\nLast completed inspection (previous playback item)\n" + $0 } ?? "")
         """
+    }
+
+    private var previousInspection: String? {
+        lastInspectionRevision == itemRevision ? nil : lastInspection
     }
 
     var body: some View {
@@ -50,6 +58,11 @@ struct DurationDiagnosticsView: View {
                     Button("Inspect media", action: inspect)
                         .disabled(item == nil || inspecting)
                     if inspecting { ProgressView() }
+                }
+                if let previousInspection {
+                    Section("Last completed inspection") {
+                        Text(previousInspection).font(.system(.footnote, design: .monospaced))
+                    }
                 }
                 Section {
                     Button(copied ? "Report copied" : "Copy sanitized report") {
@@ -88,13 +101,18 @@ struct DurationDiagnosticsView: View {
             inspecting = false
             copied = false
             item = current
+            itemRevision += 1
             mediaReport = "Choose Inspect media to measure the current asset."
         }
-        guard let player, let current,
-              let timing = PlaybackDurationDiagnosticsKt.playbackDurationReport(item: current) else {
-            liveReport = "No active playback item is ready to inspect."
+        guard let player, current != nil else {
+            liveReport = "No active AVPlayer item. A completed inspection can still be exported."
             return
         }
+        guard let timing = PlaybackDurationDiagnosticsKt.playbackDurationReport() else {
+            liveReport = "The active AVPlayer item is changing. Wait for the playback state to update."
+            return
+        }
+        guard let current else { return }
         liveReport = timing + "\n" + [
             "Current playback position: \(DurationMediaInspection.millis(player.currentTime()))",
             "Actual playback rate: \(player.rate)",
@@ -115,6 +133,7 @@ struct DurationDiagnosticsView: View {
     @MainActor private func inspect() {
         guard let selected = item else { return }
         let asset = selected.asset
+        let liveSnapshot = liveReport
         mediaReport = "Reading asset timing and format…"
         inspecting = true
         copied = false
@@ -129,6 +148,8 @@ struct DurationDiagnosticsView: View {
             } else {
                 mediaReport = metadata + "\nDecoded audio duration: Available for downloaded or local media"
             }
+            lastInspection = liveSnapshot + "\n" + mediaReport
+            lastInspectionRevision = itemRevision
             inspecting = false
             inspection = nil
         }
@@ -176,24 +197,46 @@ enum DurationMediaInspection {
     }
 
     static func decodeOffMain(_ asset: AVAsset) async -> String {
-        let task = Task.detached(priority: .utility) { await decodeLocal(asset) }
-        return await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
+        let task = Task.detached(priority: .utility) { await decodeLocal(asset, inspectLevels: true) }
+        let decoded = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
+        return decoded?.report ?? "Decoded audio duration: Unavailable"
     }
 
-    private static func decodeLocal(_ asset: AVAsset) async -> String {
-        let unavailable = "Decoded audio duration: Unavailable"
+    struct DecodedTimeline {
+        let samples: Double
+        let first: Double
+        let end: Double
+        let largestGap: Double
+        let lastSound: Double?
+        let extent: Double
+
+        // Rounding up never discards the last fractional millisecond of PCM.
+        var endpointMs: Int64 { Int64((max(end, extent) * 1000).rounded(.up)) }
+        var report: String {
+            [
+                "Decoded audio duration (PCM frames): \(DurationMediaInspection.millis(samples))",
+                "Decoded first presentation timestamp: \(DurationMediaInspection.millis(first))",
+                "Decoded presentation endpoint: \(DurationMediaInspection.millis(end))",
+                "Largest gap between decoded buffers: \(DurationMediaInspection.millis(largestGap))",
+                "Last decoded frame above −60 dBFS: \(DurationMediaInspection.millis(lastSound ?? .nan))"
+            ].joined(separator: "\n")
+        }
+    }
+
+    static func decodeLocal(_ asset: AVAsset, inspectLevels: Bool = false) async -> DecodedTimeline? {
         guard (asset as? AVURLAsset)?.url.isFileURL == true,
               let tracks = try? await asset.loadTracks(withMediaType: .audio), tracks.count == 1,
-              let reader = try? AVAssetReader(asset: asset) else { return unavailable }
+              let videoTracks = try? await asset.loadTracks(withMediaType: .video), videoTracks.isEmpty,
+              let reader = try? AVAssetReader(asset: asset) else { return nil }
         let output = AVAssetReaderTrackOutput(track: tracks[0], outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVLinearPCMBitDepthKey: 32,
             AVLinearPCMIsFloatKey: true,
             AVLinearPCMIsNonInterleaved: false
         ])
-        guard reader.canAdd(output) else { return unavailable }
+        guard reader.canAdd(output) else { return nil }
         reader.add(output)
-        guard !Task.isCancelled, reader.startReading() else { return unavailable }
+        guard !Task.isCancelled, reader.startReading() else { return nil }
         defer {
             if reader.status == .reading { reader.cancelReading() }
         }
@@ -207,20 +250,25 @@ enum DurationMediaInspection {
         var measuredLevels = true
         while !Task.isCancelled {
             guard ProcessInfo.processInfo.systemUptime - started < 20, decoded < 1800 else {
-                return "\(unavailable) (inspection limit reached)"
+                return nil
             }
             guard let buffer = output.copyNextSampleBuffer() else { break }
             let pts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(buffer))
             let frames = CMSampleBufferGetNumSamples(buffer)
-            guard pts.isFinite, frames > 0,
+            guard pts.isFinite, pts >= -0.1, pts < 3600, frames > 0,
                   let format = CMSampleBufferGetFormatDescription(buffer),
                   let stream = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
-                  stream.mSampleRate.isFinite, stream.mSampleRate > 0 else { return unavailable }
+                  stream.mSampleRate.isFinite, stream.mSampleRate > 0 else { return nil }
             let seconds = Double(frames) / stream.mSampleRate
             if first == nil { first = pts }
-            if let end { largestGap = max(largestGap, pts - end) }
+            if let end {
+                // A reordered or overlapping decode is not sufficient proof to trim an item.
+                guard pts >= end - 0.05 else { return nil }
+                largestGap = max(largestGap, pts - end)
+            }
             end = max(end ?? pts, pts + seconds)
             decoded += seconds
+            if !inspectLevels { continue }
             if let lastFrame = lastAudibleFrame(buffer, frames: frames, channels: Int(stream.mChannelsPerFrame)) {
                 if lastFrame >= 0 {
                     let audibleEnd = pts + Double(lastFrame + 1) / stream.mSampleRate
@@ -230,14 +278,19 @@ enum DurationMediaInspection {
                 measuredLevels = false
             }
         }
-        guard !Task.isCancelled, reader.status == .completed, let first, let end else { return unavailable }
-        return [
-            "Decoded audio duration (PCM frames): \(millis(decoded))",
-            "Decoded first presentation timestamp: \(millis(first))",
-            "Decoded presentation endpoint: \(millis(end))",
-            "Largest gap between decoded buffers: \(millis(largestGap))",
-            "Last decoded frame above −60 dBFS: \(millis(measuredLevels ? (lastSound ?? .nan) : .nan))"
-        ].joined(separator: "\n")
+        guard !Task.isCancelled, reader.status == .completed, let first, let end, end > 0 else { return nil }
+        var extent = end
+        // Honor an explicit terminal empty edit. Interior gaps are included in the final PTS
+        // automatically, without adding their length to the decoded frame count.
+        if !inspectLevels {
+            guard let segments = try? await tracks[0].load(.segments) else { return nil }
+            if let last = segments.last, last.isEmpty {
+                let editEnd = CMTimeGetSeconds(last.timeMapping.target.end)
+                if editEnd.isFinite, editEnd > end, editEnd < 3600 { extent = editEnd }
+            }
+        }
+        return DecodedTimeline(samples: decoded, first: first, end: end, largestGap: largestGap,
+                               lastSound: measuredLevels ? lastSound : nil, extent: extent)
     }
 
     private static func lastAudibleFrame(_ buffer: CMSampleBuffer, frames: Int, channels: Int) -> Int? {

@@ -56,7 +56,7 @@ class IntegratedTests(unittest.TestCase):
     def test_kotlin_gate_requires_the_exact_migration_test_count(self):
         plan = json.loads((v.ROOT/'integrated-suites.json').read_text())
         expected = plan['offline']['suites']['IosOfflineStoreTest']
-        self.assertEqual(expected, 7)
+        self.assertEqual(expected, 8)
         with tempfile.TemporaryDirectory() as folder:
             report = Path(folder)
             for count in (expected - 1, expected, expected + 1):

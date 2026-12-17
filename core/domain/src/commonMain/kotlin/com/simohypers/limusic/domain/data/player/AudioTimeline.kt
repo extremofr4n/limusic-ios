@@ -17,8 +17,16 @@ fun progressiveAacEndHintMs(catalogSeconds: Int?, renditionMillis: Long?): Long?
 }
 
 /** An audio presentation end can supersede an inflated movie header, never extend the asset. */
-fun correctedAudioEndMs(containerMs: Long, renditionMs: Long, audioTrackEndMs: Long): Long? {
+fun correctedAudioEndMs(
+    containerMs: Long,
+    renditionMs: Long,
+    audioTrackEndMs: Long,
+    decodedEndMs: Long? = null,
+): Long? {
     if (containerMs <= 0L) return null
+    // A completed decode's final presentation timestamp includes any legitimate gaps and
+    // encoded silence. When it supports the container, ignore conflicting metadata estimates.
+    if (decodedEndMs != null) return decodedEndMs.takeIf { it > 0L && containerMs - it > 250L }
     // A precise, single audio track's presentation range includes edit-list offsets and silence
     // encoded in its samples. Only remove the gap between the track end and the movie end.
     if (audioTrackEndMs > 0L) return audioTrackEndMs.takeIf { containerMs - it > 250L }

@@ -30,7 +30,7 @@
   "offline": {
     "report": "core/data/build/test-results/iosSimulatorArm64Test",
     "suites": {
-      "IosOfflineStoreTest": 7,
+      "IosOfflineStoreTest": 8,
       "IosRestoreInventoryTest": 3,
       "IosOfflinePersistenceTest": 2
     }

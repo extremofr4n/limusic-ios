@@ -46,6 +46,9 @@ final class NativeIntegrationTests: XCTestCase {
         let milliseconds = try XCTUnwrap(Int(line.dropFirst(prefix.count).dropLast(3)))
         XCTAssertEqual(Double(milliseconds), 2_000, accuracy: 80)
         XCTAssertFalse(report.contains(url.path))
+        let verified = await DurationMediaInspection.decodeLocal(asset)
+        let endpoint = try XCTUnwrap(verified).endpointMs
+        XCTAssertEqual(Double(endpoint), 2_000, accuracy: 80)
     }
 
     @MainActor func testBlankSavedQueueShortcutRejectsPlayback() async throws {

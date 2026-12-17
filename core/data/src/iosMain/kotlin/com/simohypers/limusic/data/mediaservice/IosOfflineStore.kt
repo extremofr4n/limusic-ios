@@ -224,6 +224,33 @@ internal object IosOfflineStore {
         if (NSFileManager.defaultManager.linkItemAtPath(source, lease.toString(), null))
             lease.toString() else null
     }
+    data class TimedLease(val path: String, val identity: String?, val decodedEndMs: Long?)
+
+    /** The verified bytes, timing receipt and lease must all come from the same file revision. */
+    fun acquireForPlayback(id: String): TimedLease? = guarded {
+        val path = acquire(id) ?: return@guarded null
+        val identity = analysisIdentity(id)
+        val decodedEndMs = if (identity == null) null else runCatching {
+            val sidecar = file(id, "timing")
+            require((fs.metadata(sidecar).size ?: 0L) in 1..256)
+            val fields = fs.read(sidecar) { readUtf8() }.split('\n')
+            require(fields.size == 3 && fields[0] == "1" && fields[1] == identity)
+            fields[2].toLong().takeIf { it in 1..3_600_000L }
+        }.getOrNull()
+        TimedLease(path, identity, decodedEndMs)
+    }
+
+    fun storeDecodedEndpoint(id: String, identity: String, endpointMs: Long) = guarded {
+        if (endpointMs !in 1..3_600_000L || analysisIdentity(id) != identity) return@guarded
+        val temporary = file(id, "timing.tmp")
+        try {
+            fs.write(temporary) { writeUtf8("1\n$identity\n$endpointMs") }
+            fs.atomicMove(temporary, file(id, "timing"))
+        } finally {
+            fs.delete(temporary, mustExist = false)
+        }
+    }
+
     fun release(path: String) = guarded {
         val lease = path.toPath()
         require(lease.parent == root / "leases")
@@ -256,7 +283,7 @@ internal object IosOfflineStore {
         require(isSafeOfflineId(id))
         audioRevision.value++
         fs.delete(legacyRoot / "$id.m4a", mustExist = false)
-        listOf("legacy-migration", "pending", "pending.tmp", "receipt", "receipt.tmp", "part", "transfer.m4a", "m4a", "signal.json", "signal.tmp", "art", "art.url", "art.tmp", "art.url.tmp")
+        listOf("legacy-migration", "pending", "pending.tmp", "receipt", "receipt.tmp", "part", "transfer.m4a", "m4a", "signal.json", "signal.tmp", "timing", "timing.tmp", "art", "art.url", "art.tmp", "art.url.tmp")
             .forEach { fs.delete(file(id, it), mustExist = false) }
         refreshArtwork()
     }

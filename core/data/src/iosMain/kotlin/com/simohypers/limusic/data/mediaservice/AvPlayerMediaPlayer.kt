@@ -6,6 +6,7 @@ import com.simohypers.limusic.common.IOS_AUTOMIX
 import com.simohypers.limusic.common.measuredTrackGain
 import com.simohypers.limusic.common.silenceAwareFadeMs
 import com.simohypers.limusic.common.Connectivity
+import com.simohypers.limusic.common.AppVisible
 import com.simohypers.limusic.common.IOS_CELLULAR_QUALITY
 import com.simohypers.limusic.common.ITAG
 import com.simohypers.limusic.common.STREAM_QUALITY
@@ -180,6 +181,8 @@ private data class ResolvedStream(
     val itag: Int? = null,
     val extractorDurationMs: Long? = null,
     val extractorCatalogSeconds: Int? = null,
+    val timingIdentity: String? = null,
+    val decodedEndMs: Long? = null,
 )
 
 /**
@@ -209,6 +212,7 @@ internal class AvPlayerMediaPlayer(
         val slot: QueueSlot,
         private val standbyPlayer: Lazy<AVQueuePlayer>,
         val item: AVPlayerItem,
+        val asset: AVURLAsset,
         val resolved: ResolvedStream,
         val lease: String?,
         val offlineRevision: Long,
@@ -218,6 +222,9 @@ internal class AvPlayerMediaPlayer(
         var prerollCompleted = false
         var nativeQueue: AVQueuePlayer? = null
         var audioTrackEndMs = 0L
+        var decodedEndMs = resolved.decodedEndMs
+        var timingRequested = false
+        var timingJob: Job? = null
 
         val player: AVQueuePlayer get() = standbyPlayer.value
         val hasStandbyPlayer: Boolean get() = standbyPlayer.isInitialized()
@@ -229,6 +236,7 @@ internal class AvPlayerMediaPlayer(
     private var player = makePlayer()
     private var prepared: Deck? = null
     private var activeStream: ResolvedStream? = null
+    private var activeAsset: AVURLAsset? = null
     private var edgeWatch: Job? = null
     private var fadeJob: Job? = null
     private var fadeFraction = 0.0
@@ -250,6 +258,10 @@ internal class AvPlayerMediaPlayer(
     private var startupObserver: Any? = null
     private var startupTimeout: Job? = null
     private var startupSource = "pending"
+    private var startupContext = "cold"
+    private var outputHasAdvanced = false
+    private var sessionPrepared = false
+    private var firstOutputJob: Job? = null
     private val sessionObservers = mutableListOf<NSObjectProtocol>()
     private val listeners = mutableListOf<MediaPlayerListener>()
 
@@ -282,6 +294,11 @@ internal class AvPlayerMediaPlayer(
     /** Rendition endpoint hint, or 0 when unavailable. */
     private var expectedDurationMs = 0L
     private var audioTrackEndMs = 0L
+    private var decodedEndMs: Long? = null
+    private var timingRequested = false
+    private var timingJob: Job? = null
+    // Process-only: signed stream URLs may change bytes after a rendition or URL change.
+    private val verifiedStreamEnds = LinkedHashMap<String, Long>()
     private var correctedEndMs: Long? = null
     private var lastDurationCompletion: String? = null
 
@@ -325,11 +342,18 @@ internal class AvPlayerMediaPlayer(
 
     private var preferredAudioItag: Int? = null
     private val cacheRenditions = linkedMapOf<String, Pair<Int, String>>()
+    private val resolvedStreams = linkedMapOf<String, ResolvedStream>()
+    private var streamPreferencesGeneration = 0
+    private val sessionPreparation = scope.async(Dispatchers.IO) {
+        val mark = TimeSource.Monotonic.markNow()
+        val session = AVAudioSession.sharedInstance()
+        // Prepare in parallel with Compose, URL resolution, buffering and EQ.
+        val category = session.setCategory(AVAudioSessionCategoryPlayback, error = null)
+        val active = session.setActive(true, error = null)
+        Logger.i("PlaybackLatency", "stage=audio_session category=$category active=$active elapsed_ms=${mark.elapsedNow().inWholeMilliseconds}")
+    }
 
     init {
-        // Playback, not ambient: otherwise the silent switch mutes the app, like Media3 does not.
-        AVAudioSession.sharedInstance().setCategory(AVAudioSessionCategoryPlayback, error = null)
-        AVAudioSession.sharedInstance().setActive(true, error = null)
         observePlayerClock()
         val session = AVAudioSession.sharedInstance()
         for (name in listOf(AVAudioSessionRouteChangeNotification, AVAudioSessionInterruptionNotification)) {
@@ -338,13 +362,23 @@ internal class AvPlayerMediaPlayer(
             ) { changeBoundaryPolicy() }
         }
         scope.launch {
+            AppVisible.state.collect { visible ->
+                if (!visible && outputHasAdvanced) startupContext = "foreground_return"
+            }
+        }
+        scope.launch {
             IosOfflineStore.playbackRevision.drop(1).collect { changeBoundaryPolicy() }
         }
         scope.launch {
             combine(dataStoreManager.quality, dataStoreManager.videoQuality, dataStoreManager.cookie) { audio, video, cookie ->
                 Triple(audio, video, cookie)
             }
-                .drop(1).collect { changeBoundaryPolicy() }
+                .drop(1).collect {
+                    streamPreferencesGeneration++
+                    resolvedStreams.clear()
+                    cacheRenditions.clear()
+                    changeBoundaryPolicy()
+                }
         }
         scope.launch {
             combine(dataStoreManager.quality, dataStoreManager.getString(IOS_CELLULAR_QUALITY),
@@ -355,6 +389,8 @@ internal class AvPlayerMediaPlayer(
             }.distinctUntilChanged().collect { itag ->
                 if (preferredAudioItag != itag) {
                     preferredAudioItag = itag
+                    streamPreferencesGeneration++
+                    resolvedStreams.clear()
                     if (fadeJob == null) changeBoundaryPolicy()
                 }
             }
@@ -697,7 +733,11 @@ internal class AvPlayerMediaPlayer(
             else -> "Direct media"
         }
         val correction = when {
+            correctedEndMs != null && decodedEndMs != null -> "Applied from complete decoded presentation"
             correctedEndMs != null -> "Applied"
+            decodedEndMs != null -> "Complete decode supports the item timeline"
+            timingJob?.isActive == true -> "Measuring decoded presentation"
+            timingRequested -> "Decoded presentation unavailable"
             assetMs <= 0L -> "Awaiting item duration"
             audioTrackEndMs > 0L -> "No earlier audio presentation endpoint"
             expectedDurationMs <= 0L -> "No independent endpoint hint"
@@ -713,6 +753,7 @@ internal class AvPlayerMediaPlayer(
             "AVPlayerItem duration: ${millis(assetMs)}",
             "Endpoint hint used by player: ${millis(expectedDurationMs)}",
             "Audio track endpoint used by player: ${millis(audioTrackEndMs)}",
+            "Verified decoded endpoint: ${millis(decodedEndMs)}",
             "Effective playback endpoint: ${millis(lastDuration)}",
             "Published playback position: $currentPosition ms",
             "Requested playback speed: ${_playbackParameters.speed}",
@@ -1041,10 +1082,12 @@ internal class AvPlayerMediaPlayer(
         try {
             val revision = warmRevision
             val offlineId = stream.offlineId
-            if (offlineId != null) {
-                withContext(Dispatchers.IO) { lease = runCatching { IosOfflineStore.acquire(offlineId) }.getOrNull() }
-                if (lease == null) return
-            }
+            val resolved = if (offlineId != null) {
+                val timed = withContext(Dispatchers.IO) {
+                    runCatching { IosOfflineStore.acquireForPlayback(offlineId) }.getOrNull().also { lease = it?.path }
+                } ?: return
+                stream.copy(timingIdentity = timed.identity, decodedEndMs = timed.decodedEndMs)
+            } else stream
             if (warmingSlot != slot || queueSlot(slot.index) != slot) return
             val url = playerURL(lease ?: stream.url) ?: return
             val asset = playbackAsset(url)
@@ -1053,7 +1096,7 @@ internal class AvPlayerMediaPlayer(
                 preferredForwardBufferDuration = 1.0
             }
             val standby = lazy { makePlayer().apply { volume = 0f } }
-            val deck = Deck(slot, standby, item, stream, lease, revision)
+            val deck = Deck(slot, standby, item, asset, resolved, lease, revision)
             prepared = deck
             readLocalAudioEnd(url, asset) { end ->
                 if (prepared === deck) deck.audioTrackEndMs = end
@@ -1159,6 +1202,7 @@ internal class AvPlayerMediaPlayer(
     }
 
     private fun discardDeck(deck: Deck) {
+        deck.timingJob?.cancel()
         deck.nativeQueue?.let { queue ->
             queue.actionAtItemEnd = AVPlayerActionAtItemEndPause
             queue.removeItem(deck.item)
@@ -1183,8 +1227,12 @@ internal class AvPlayerMediaPlayer(
         activeLease = deck.lease
         effectsReady = true
         activeStream = deck.resolved
+        activeAsset = deck.asset
         expectedDurationMs = deck.resolved.durationMs
         audioTrackEndMs = deck.audioTrackEndMs
+        decodedEndMs = deck.decodedEndMs
+        timingRequested = deck.timingRequested
+        timingJob = deck.timingJob
         correctedEndMs = null
         updateDuration(deck.item, announce = false)
         startupSource = "preloaded"
@@ -1213,7 +1261,7 @@ internal class AvPlayerMediaPlayer(
         // For progressive AAC, keep the same prepared deck but leave native advancement to
         // the app until the active item has demonstrated a normal container timeline.
         val duration = itemDurationMs(item)
-        if (duration <= 0L || correctedAudioEndMs(duration, stream.durationMs, audioTrackEndMs) != null) return false
+        if (duration <= 0L || playbackCorrection(duration, stream, audioTrackEndMs, decodedEndMs) != null) return false
         return canPrepare(current, stream)
     }
 
@@ -1267,7 +1315,7 @@ internal class AvPlayerMediaPlayer(
     private fun beginFade(deck: Deck): Boolean {
         if (!_playWhenReady || !isPlaying || !effectsReady || !validDeck(deck) || !deck.buffered) return false
         val itemDuration = itemDurationMs(deck.item)
-        val incomingMs = correctedAudioEndMs(itemDuration, deck.resolved.durationMs, deck.audioTrackEndMs) ?: itemDuration
+        val incomingMs = playbackCorrection(itemDuration, deck.resolved, deck.audioTrackEndMs, deck.decodedEndMs) ?: itemDuration
         if (incomingMs <= 0L) return false
         val speed = _playbackParameters.speed.coerceIn(0.25f, 4f)
         val outgoing = (lastDuration / speed).roundToLong()
@@ -1419,7 +1467,14 @@ internal class AvPlayerMediaPlayer(
             }
         }
 
+        resolvedStreams[cacheKey]?.takeIf(::freshEnough)?.let { cached ->
+            logPlaybackStage("stream_memory_hit", "itag=${cached.itag}")
+            return cached.copy(fromFormatCache = true)
+        }
+        val preferencesGeneration = streamPreferencesGeneration
+        val lookupStart = TimeSource.Monotonic.markNow()
         val cached = streamRepository.getNewFormat(cacheKey).firstOrNull()
+        logPlaybackStage("stream_format_lookup", "elapsed_ms=${lookupStart.elapsedNow().inWholeMilliseconds}")
 
         val cachedUrl = if (isVideo) cached?.videoUrl else cached?.audioUrl
         val selectedItag = if (isVideo) null else preferredAudioItag
@@ -1437,6 +1492,7 @@ internal class AvPlayerMediaPlayer(
             if (freshEnough(cachedStream)) {
                 logPlaybackStage("stream_cache_hit", "itag=${cached.itag}")
                 Logger.d("AvPlayer", "cached stream for $videoId (itag ${cached.itag})")
+                if (preferencesGeneration == streamPreferencesGeneration) rememberStream(cacheKey, cachedStream)
                 return cachedStream
             }
         }
@@ -1460,7 +1516,15 @@ internal class AvPlayerMediaPlayer(
             withoutRange(fresh.url), fresh.aacEndMs ?: 0L, expiresAt = fresh.expiresAt, loudnessDb = fresh.loudnessDb,
             itag = fresh.itag, extractorDurationMs = fresh.extractorDurationMs,
             extractorCatalogSeconds = fresh.extractorCatalogSeconds,
-        )
+        ).also {
+            if (preferencesGeneration == streamPreferencesGeneration) rememberStream(cacheKey, it)
+        }
+    }
+
+    private fun rememberStream(key: String, stream: ResolvedStream) {
+        if (stream.expiresAt == null) return
+        if (resolvedStreams.size >= 24) resolvedStreams.remove(resolvedStreams.keys.first())
+        resolvedStreams[key] = stream
     }
 
     /**
@@ -1482,6 +1546,8 @@ internal class AvPlayerMediaPlayer(
     }
 
     private fun releaseActiveLease() {
+        timingJob?.cancel()
+        timingJob = null
         val lease = activeLease ?: return
         activeLease = null
         leaseCleanup.launch { IosOfflineStore.release(lease) }
@@ -1497,11 +1563,13 @@ internal class AvPlayerMediaPlayer(
             val stream =
                 if (offlineId == null) resolved
                 else {
-                    withContext(Dispatchers.IO) {
-                        lease = runCatching { IosOfflineStore.acquire(offlineId) }.getOrNull()
+                    val leaseStart = TimeSource.Monotonic.markNow()
+                    val timed = withContext(Dispatchers.IO) {
+                        runCatching { IosOfflineStore.acquireForPlayback(offlineId) }.getOrNull().also { lease = it?.path }
                     }
-                    val path = lease
-                    if (path == null) resolveSafely(item, allowOffline = false) else resolved.copy(url = path)
+                    logPlaybackStage("offline_lease", "verified=${timed != null} elapsed_ms=${leaseStart.elapsedNow().inWholeMilliseconds}")
+                    if (timed == null) resolveSafely(item, allowOffline = false)
+                    else resolved.copy(url = timed.path, timingIdentity = timed.identity, decodedEndMs = timed.decodedEndMs)
                 }
             currentCoroutineContext().ensureActive()
             if (stopped || currentMediaItem?.mediaId != item.mediaId || currentMediaItem?.uri != item.uri) return
@@ -1537,6 +1605,8 @@ internal class AvPlayerMediaPlayer(
         applyVolume()
         expectedDurationMs = stream.durationMs
         audioTrackEndMs = 0L
+        decodedEndMs = stream.decodedEndMs ?: verifiedStreamEnds[stream.url]
+        timingRequested = false
         correctedEndMs = null
         durationMismatchLogged = false
         lastDuration = 0L
@@ -1544,6 +1614,7 @@ internal class AvPlayerMediaPlayer(
 
         detachItemObserver()
         val asset = playbackAsset(nsUrl)
+        activeAsset = asset
         val newItem = AVPlayerItem(asset = asset).apply { audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmTimeDomain }
         IosEqualizer.detach(playerItem)
         playerItem = newItem
@@ -1567,10 +1638,11 @@ internal class AvPlayerMediaPlayer(
         reportedFailure = false
 
         // A position saved while the item declared twice its length can sit past the real end.
-        // Clamp it to the catalog length, and restart at 0 when it lands in the last seconds.
-        val startMs = if (expectedDurationMs > 0L && pendingPositionMs >= expectedDurationMs) 0L else pendingPositionMs
+        // Use the verified end when available to avoid restoring an obsolete position.
+        val resumeEnd = decodedEndMs ?: expectedDurationMs.takeIf { !IosDecodedTiming.available } ?: 0L
+        val startMs = if (resumeEnd > 0L && pendingPositionMs >= resumeEnd) 0L else pendingPositionMs
         if (startMs != pendingPositionMs) {
-            Logger.i("AvPlayer", "resume at ${pendingPositionMs}ms is past ${expectedDurationMs}ms, starting at ${startMs}ms")
+            Logger.i("AvPlayer", "resume at ${pendingPositionMs}ms is past ${resumeEnd}ms, starting at ${startMs}ms")
             pendingPositionMs = startMs
             lastKnownPositionMs = startMs
         }
@@ -1589,13 +1661,27 @@ internal class AvPlayerMediaPlayer(
 
     private fun startOutput(preparedItem: Boolean = false) {
         if (!_playWhenReady || !effectsReady) return
+        if (!sessionPrepared) {
+            if (firstOutputJob?.isActive != true) {
+                val wait = TimeSource.Monotonic.markNow()
+                firstOutputJob = scope.launch {
+                    sessionPreparation.await()
+                    sessionPrepared = true
+                    logPlaybackStage("audio_session_ready", "wait_ms=${wait.elapsedNow().inWholeMilliseconds}")
+                    startOutput(preparedItem = preparedItem && startupSource == "preloaded")
+                }
+            }
+            return
+        }
         progressMark = TimeSource.Monotonic.markNow()
         val mark = startupMark
         val initialPosition = currentPosition
         if (mark != null && startupObserver == null) {
             startupObserver = player.addPeriodicTimeObserverForInterval(CMTimeMakeWithSeconds(0.05, 600), null) {
                 if (startupMark === mark && isPlaying && currentPosition > initialPosition) {
-                    Logger.i("PlaybackLatency", "source=$startupSource advancing_ms=${mark.elapsedNow().inWholeMilliseconds}")
+                    Logger.i("PlaybackLatency", "source=$startupSource context=$startupContext advancing_ms=${mark.elapsedNow().inWholeMilliseconds}")
+                    outputHasAdvanced = true
+                    startupContext = "warm"
                     clearStartupMeasurement()
                 }
             }
@@ -1820,6 +1906,77 @@ internal class AvPlayerMediaPlayer(
         }
     }
 
+    private fun playbackCorrection(
+        duration: Long,
+        stream: ResolvedStream,
+        trackEnd: Long,
+        decodedEnd: Long?,
+    ): Long? {
+        // Provider estimates locate suspect streams. A live app never clips audio based only on
+        // a catalog estimate. Keep the existing audio-track fallback for movie-header inflation.
+        val hint = if (IosDecodedTiming.available) 0L else stream.durationMs
+        return correctedAudioEndMs(duration, hint, trackEnd, decodedEnd)
+    }
+
+    private fun shouldVerifyTiming(item: AVPlayerItem, asset: AVURLAsset, stream: ResolvedStream): Boolean {
+        if (!IosDecodedTiming.available) return false
+        if (asset.URL.fileURL) return true
+        // Avoid downloading ordinary streams a second time. Only an extracted progressive
+        // rendition whose declared duration is substantially shorter merits a second read.
+        if (stream.durationMs <= 0L) return false
+        val catalog = currentMediaItem?.metadata?.catalogDurationSeconds?.takeIf { it > 0 }?.times(1_000L)
+        val suspectFrom = minOf(stream.durationMs, catalog ?: stream.durationMs)
+        return itemDurationMs(item) - suspectFrom > 3_000L
+    }
+
+    private fun verifyPlaybackTiming(item: AVPlayerItem) {
+        val stream = activeStream ?: return
+        val asset = activeAsset ?: return
+        if (!timingRequested && decodedEndMs == null && shouldVerifyTiming(item, asset, stream)) {
+            timingRequested = true
+            timingJob = measureTiming(asset, stream) { end ->
+                if (playerItem === item) {
+                    decodedEndMs = end
+                    tick()
+                }
+            }
+        }
+        // Never start redundant network work for standby. Local assets can be checked once the
+        // active analysis is finished, without holding up preparation or deck promotion.
+        val deck = prepared ?: return
+        if (timingJob?.isActive == true || deck.timingRequested || deck.decodedEndMs != null ||
+            !deck.asset.URL.fileURL
+        ) return
+        deck.timingRequested = true
+        deck.timingJob = measureTiming(deck.asset, deck.resolved) { end ->
+            if (prepared === deck) {
+                deck.decodedEndMs = end
+                val endpoint = playbackCorrection(itemDurationMs(deck.item), deck.resolved, deck.audioTrackEndMs, end)
+                if (endpoint != null) deck.item.forwardPlaybackEndTime = CMTimeMakeWithSeconds(endpoint / 1_000.0, 60_000)
+                updateFadePolicy()
+            }
+            if (playerItem === deck.item) {
+                decodedEndMs = end
+                tick()
+            }
+        }
+    }
+
+    private fun measureTiming(asset: AVURLAsset, stream: ResolvedStream, publish: (Long) -> Unit): Job = scope.launch {
+        val url = asset.URL
+        val cached = if (!url.fileURL) verifiedStreamEnds[stream.url] else null
+        val endpoint = cached ?: IosDecodedTiming.measure(asset, remote = !url.fileURL) ?: return@launch
+        val offlineId = stream.offlineId
+        val identity = stream.timingIdentity
+        if (offlineId != null && identity != null) {
+            leaseCleanup.launch { runCatching { IosOfflineStore.storeDecodedEndpoint(offlineId, identity, endpoint) } }
+        } else if (!url.fileURL && cached == null) {
+            if (verifiedStreamEnds.size >= 24) verifiedStreamEnds.remove(verifiedStreamEnds.keys.first())
+            verifiedStreamEnds[stream.url] = endpoint
+        }
+        publish(endpoint)
+    }
+
     private fun itemDurationMs(item: AVPlayerItem): Long {
         if (item.status != AVPlayerItemStatusReadyToPlay) return 0L
         val seconds = CMTimeGetSeconds(item.duration)
@@ -1828,7 +1985,7 @@ internal class AvPlayerMediaPlayer(
 
     private fun updateDuration(item: AVPlayerItem, announce: Boolean = true) {
         val duration = itemDurationMs(item)
-        val corrected = correctedAudioEndMs(duration, expectedDurationMs, audioTrackEndMs)
+        val corrected = activeStream?.let { playbackCorrection(duration, it, audioTrackEndMs, decodedEndMs) }
         if (corrected != correctedEndMs) {
             correctedEndMs = corrected
             item.forwardPlaybackEndTime = corrected?.let { CMTimeMakeWithSeconds(it / 1_000.0, 60_000) } ?: kCMTimeInvalid.readValue()
@@ -1876,6 +2033,7 @@ internal class AvPlayerMediaPlayer(
         if (position > 0L) itemHasPlayed = true
         if (playing && itemHasPlayed) {
             preResolveNext()
+            verifyPlaybackTiming(item)
             updateFadePolicy()
         }
         if (control != lastTimeControlStatus) {
@@ -1991,6 +2149,7 @@ internal class AvPlayerMediaPlayer(
                     // never produced a sample only loses its URL: banning its client on the first
                     // retry would leave the next resolve with fewer clients, or none.
                     formatCacheKey(item)?.let { key ->
+                        resolvedStreams.remove(key)
                         runCatching {
                             if (neverPlayed && recoveryAttempts == 1) {
                                 streamRepository.expireFormat(key)
@@ -2050,6 +2209,7 @@ internal class AvPlayerMediaPlayer(
     private fun invalidateCurrentFormat() {
         invalidateWarmup()
         val key = formatCacheKey(currentMediaItem) ?: return
+        resolvedStreams.remove(key)
         scope.launch { runCatching { streamRepository.invalidateFormat(key) } }
     }
 

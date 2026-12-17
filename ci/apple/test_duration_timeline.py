@@ -78,6 +78,36 @@ def make_fixtures(directory):
     record(directory / "encoded-silence.m4a", "-af", "apad=pad_dur=2")
 
 
+def make_phone_discrepancy_fixture(directory):
+    path = directory / "phone-discrepancy.m4a"
+    ffmpeg("-y", "-f", "lavfi", "-i", "sine=frequency=523:sample_rate=44100:duration=126.174",
+           "-af", "apad=whole_dur=126.803", "-ac", "2", "-c:a", "aac", "-b:a", "48k",
+           "-movflags", "empty_moov+default_base_moof+global_sidx+skip_trailer",
+           "-frag_duration", "10000000", path)
+    data = bytearray(path.read_bytes())
+    movie, movie_end = child(data, b"moov")
+    mvhd, _ = child(data, b"mvhd", movie, movie_end)
+    track, track_end = child(data, b"trak", movie, movie_end)
+    tkhd, _ = child(data, b"tkhd", track, track_end)
+    media, media_end = child(data, b"mdia", track, track_end)
+    mdhd, _ = child(data, b"mdhd", media, media_end)
+    assert data[mvhd] == data[tkhd] == data[mdhd] == 0
+    movie_scale = struct.unpack_from(">I", data, mvhd + 12)[0]
+    media_scale = struct.unpack_from(">I", data, mdhd + 12)[0]
+    struct.pack_into(">I", data, mvhd + 16, round(253.700 * movie_scale))
+    struct.pack_into(">I", data, tkhd + 20, round(253.700 * movie_scale))
+    struct.pack_into(">I", data, mdhd + 16, round(253.700 * media_scale))
+    offset, count, durations = index_durations(data)
+    desired = round(253.700 * media_scale)
+    stretch = desired / sum(durations)
+    replacement = [round(value * stretch) for value in durations]
+    replacement[-1] += desired - sum(replacement)
+    for entry in range(count):
+        struct.pack_into(">I", data, offset + 12 * entry, replacement[entry])
+    path.write_bytes(data)
+    return path
+
+
 def index_durations(data):
     start, stop = child(data, b"sidx")
     version = data[start]
@@ -154,6 +184,28 @@ class DurationTimelineFixtures(unittest.TestCase):
         self.assertEqual(modified, [value * 2 for value in original])
         self.assertEqual(packet_times(clean), packet_times(inflated))
         self.assertEqual(pcm(clean), pcm(inflated))
+
+    def test_phone_scale_both_metadata_extents_are_overlong_with_contiguous_pcm(self):
+        path = make_phone_discrepancy_fixture(self.directory)
+        data = path.read_bytes()
+        movie, stop = child(data, b"moov")
+        mvhd, _ = child(data, b"mvhd", movie, stop)
+        movie_scale, movie_duration = struct.unpack_from(">II", data, mvhd + 12)
+        track, stop = child(data, b"trak", movie, stop)
+        tkhd, _ = child(data, b"tkhd", track, stop)
+        media, stop = child(data, b"mdia", track, stop)
+        mdhd, _ = child(data, b"mdhd", media, stop)
+        scale, track_duration = struct.unpack_from(">II", data, mdhd + 12)
+        self.assertEqual(movie_duration / movie_scale, 253.700)
+        self.assertEqual(struct.unpack_from(">I", data, tkhd + 20)[0] / movie_scale, 253.700)
+        self.assertEqual(track_duration / scale, 253.700)
+        self.assertEqual(sum(index_durations(data)[2]) / scale, 253.700)
+        times = packet_times(path)
+        # AAC rounds to complete 1024-frame codec blocks. The fixture stays within one block
+        # of the iPhone's sample count and endpoint.
+        self.assertAlmostEqual(times[-1][0] + times[-1][1], 126.826, delta=0.024)
+        self.assertAlmostEqual(len(pcm(path)) / 48000, 126.826, delta=0.024)
+        self.assertLess(packet_gap(times), 0.002)
 
     def test_actual_encoded_silence_has_a_continuous_full_pcm_timeline(self):
         path = self.directory / "encoded-silence.m4a"

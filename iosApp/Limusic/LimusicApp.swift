@@ -60,6 +60,7 @@ struct ComposeRoot: UIViewControllerRepresentable {
         if #available(iOS 18.0, *) {
             NativeLyricsTranslationKt.installLyricsTranslator(host: OnDeviceLyricsTranslator.shared)
         }
+        PlaybackDurationDiagnosticsKt.installPlaybackTimingAnalyzer(analyzer: PlaybackTimingHost.shared)
         NativeAudioEffectsKt.installNativeSignalAnalyzer(analyzer: NativeSignalHost.shared)
         NativeAudioEffectsKt.installNativeEqualizer(renderer: NativeEqualizerHost.shared)
         context.coordinator.widgetToken = NowPlayingBridgeKt.setNowPlayingWidgetObserver(observer: WidgetSnapshotPublisher.shared)

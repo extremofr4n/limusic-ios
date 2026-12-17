@@ -91,6 +91,40 @@ class IosOfflineStoreTest {
             assertFalse(fs.exists(held[1].toPath()))
         } finally { held.forEach(IosOfflineStore::release); IosOfflineStore.remove(id) }
     }
+    @Test fun decodedTimingIsBoundToTheVerifiedFileAndCannotSurviveReplacement() {
+        val id = "offline_timing_identity_fixture"
+        val held = mutableListOf<String>()
+        val fs = FileSystem.SYSTEM
+        IosOfflineStore.remove(id)
+        try {
+            fun commit(payload: String) {
+                val partial = IosOfflineStore.file(id, "part")
+                fs.write(partial) { writeUtf8(payload) }
+                IosOfflineStore.commit(id, partial)
+            }
+            commit("first file")
+            val original = assertNotNull(IosOfflineStore.acquireForPlayback(id))
+            held += original.path
+            assertNull(original.decodedEndMs)
+            val identity = assertNotNull(original.identity)
+            IosOfflineStore.storeDecodedEndpoint(id, identity, 126_826)
+            val cached = assertNotNull(IosOfflineStore.acquireForPlayback(id))
+            held += cached.path
+            assertEquals(126_826L, cached.decodedEndMs)
+
+            commit("new file")
+            IosOfflineStore.storeDecodedEndpoint(id, identity, 126_826)
+            val replaced = assertNotNull(IosOfflineStore.acquireForPlayback(id))
+            held += replaced.path
+            assertNotEquals(identity, replaced.identity)
+            assertNull(replaced.decodedEndMs)
+            assertEquals("first file", fs.read(original.path.toPath()) { readUtf8() })
+        } finally {
+            held.forEach(IosOfflineStore::release)
+            IosOfflineStore.remove(id)
+        }
+    }
+
     @Test fun generatedMediaDirectoryIsExcludedFromBackup() {
         val root = IosOfflineStore.file("backup_test_fixture", "part").parent!!
         val values = NSURL.fileURLWithPath(root.toString())

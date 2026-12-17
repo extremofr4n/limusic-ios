@@ -250,7 +250,10 @@ internal object NowPlayingBridge {
         val queue = h.queueData.value?.data?.listTracks.orEmpty()
         val queueIndex = h.currentSongIndex.value
 
-        refreshArtwork(h, song?.thumbnails ?: track?.thumbnails?.lastOrNull()?.url ?: item.metadata.artworkUri)
+        refreshArtwork(
+            h, song?.thumbnails ?: track?.thumbnails?.lastOrNull()?.url ?: item.metadata.artworkUri,
+            deferLoad = !playing && h.getPlayerDuration() <= 0L && h.simpleMediaState.value is SimpleMediaState.Loading,
+        )
         widgetObserver?.update(title, artist, widgetImage, playing, elapsed, durationSeconds, rate, liveActivityEnabled)
 
         val info: MutableMap<Any?, Any> =
@@ -275,6 +278,7 @@ internal object NowPlayingBridge {
     private fun refreshArtwork(
         h: MediaPlayerHandler,
         url: String?,
+        deferLoad: Boolean = false,
     ) {
         val normalized = url?.takeIf { it.isNotBlank() }?.replaceFirst("http://", "https://")
         if (normalized == artworkUrl) return
@@ -283,8 +287,8 @@ internal object NowPlayingBridge {
             artwork = null
             widgetImage = null
         }
-        artworkUrl = normalized
-        if (normalized == null) return
+        artworkUrl = normalized.takeUnless { deferLoad }
+        if (normalized == null || deferLoad) return
         artworkJob = scope.launch {
             val image = withContext(Dispatchers.Default) {
                 try {
