@@ -7,156 +7,99 @@
 **A native iOS YouTube Music client. Kotlin Multiplatform + Compose Multiplatform, ad-free.**
 
 <p align="center">
-  <a href="https://github.com/exlgame/limusic-ios/releases/latest"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/exlgame/limusic-ios?display_name=release&style=for-the-badge&color=a10935"></a>
-  <img alt="License" src="https://img.shields.io/github/license/exlgame/limusic-ios?style=for-the-badge&color=1881cc">
+  <a href="https://github.com/extremofr4n/limusic-ios/releases/tag/v0.3.1"><img alt="GitHub prerelease" src="https://img.shields.io/badge/prerelease-v0.3.1-a10935?style=for-the-badge"></a>
+  <img alt="License" src="https://img.shields.io/github/license/extremofr4n/limusic-ios?style=for-the-badge&color=1881cc">
   <img alt="iOS 16.0+" src="https://img.shields.io/badge/iOS_16.0+-000000?style=for-the-badge&logo=apple&logoColor=white">
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white">
   <img alt="Compose Multiplatform" src="https://img.shields.io/badge/Compose_Multiplatform-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white">
 </p>
 
-**Limusic for iOS** is the iPhone and iPad side of [Limusic](https://github.com/SimoHypers/limusic),
-built from the code of [Limusic for Android](https://github.com/SimoHypers/limusic-android).
-It talks directly to YouTube's internal API — no backend server, no ads in the audio — and plays
-through AVPlayer. It is an **unofficial, experimental port**: the shared Kotlin code is the
-Android app's, the Android-only layers were replaced with iOS equivalents.
+LiMusic for iOS is an unofficial YouTube Music client for iPhone and iPad. It shares the Kotlin and
+Compose codebase of [LiMusic for Android](https://github.com/SimoHypers/limusic-android) and uses
+AVPlayer and Apple media controls on iOS.
 
 </div>
 
----
+## Current release
 
-> **Status: v0.1.2, early preview.** The app runs, signs in to YouTube Music, browses, searches,
-> plays audio in the background and drives the lock screen, Control Center and headset buttons.
-> Several Android features are stubbed out on purpose (see the table below); this is a real port,
-> not a mock-up, but treat it as a daily driver you can lose on a bad day.
-
----
+**[LiMusic iOS v0.3.1](https://github.com/extremofr4n/limusic-ios/releases/tag/v0.3.1)** is the current
+prerelease on this fork. It fixes inflated track durations and trailing silence on affected AAC
+audio, improves cold and foreground playback startup, and keeps cached artwork visible while it
+refreshes. The maintainer passed **19 of 19 physical iPhone acceptance checks** on the released
+build. The deployment target is **iOS 16.0**. [Validated source](https://github.com/extremofr4n/limusic-ios/commit/3263460d8925d6ae04fc42bf21f3cbded318c141) · [Intel build and validation](https://github.com/extremofr4n/limusic-ios/actions/runs/49937993320)
 
 ## Features
 
-**What works today**
+### Playback and audio
 
-- **Ad-free playback** from YouTube's own streams, with the app open, in the background, or with
-  the screen locked
-- **Lock screen, Control Center, AirPods and headset controls**: title, artist, album, artwork,
-  queue position, play/pause, next/previous, 15-second skips, scrubbing, and correct behaviour on
-  calls and Siri interruptions or when headphones are unplugged
-- **Search & browse**: songs, albums, artists, playlists and the YouTube Music home feed
-- **Sign in** with your YouTube Music account, several accounts at once with switching between them
-- **Your library**: likes, follows and saved playlists on your account; playlists, albums, artists
-  and songs in the usual tabs; unsigned, everything stays on the phone
-- **Queue** with radio and autoplay, shuffle that sticks, repeat
-- **Synced lyrics** with the provider picker and timing nudge; word-by-word sources where available,
-  and romanization of twelve languages, Japanese included
-- **Three player styles** (Classic, Material 3 Expressive, Immersive) with animated covers
-- **Themes and colour**: cover-tinted colours, Catppuccin, AMOLED, Neon, custom accent, fonts,
-  corner roundness, light and dark
-- **Last.fm scrobbling** with live preview and title-cleaning rules
-- **Ten-band equalizer** with the stored AutoEq presets, preamp and a curve that follows the slider
-  while the track plays
-- **AirPlay, Bluetooth and speaker routing** from the player's output sheet, through Apple's route picker
-- **Playback speed**, sleep timer with fade-out, seek and volume from the system UI
-- **Offline downloads**: songs, albums, playlists and the liked-songs library saved as AAC files
-  in the app's own folder and played from disk with no network. Background transfers can resume
-  after an interrupted session. Existing downloads are adopted when their audio validates.
-- **Listen Together** rooms and **Play Anywhere** device linking, shared with the desktop app
+- Stream ad-free in the foreground, background, or with the screen locked. Control playback from
+  Now Playing, Control Center, AirPods and compatible headsets.
+- Use AirPlay, Bluetooth or speaker output through Apple's route picker.
+- Skip quickly with stream URL reuse and next-track preparation. Crossfade and gapless transitions
+  are available for eligible tracks and depend on the source, route and settings.
+- Adjust a ten-band equalizer with AutoEq presets and preamp, change playback speed with pitch
+  preservation, or use the sleep timer with fade-out.
+- Enable optional loudness normalization, ReplayGain tag support and silence-aware AutoMix on
+  eligible analyzed downloads. Wi-Fi streaming, cellular streaming and downloads have separate
+  audio quality settings.
+- Preserve the queue, repeat, shuffle and position across launches. Use radio, autoplay, Dynamic
+  Shuffle or named saved queues that can be restored paused or converted to playlists.
 
-**Shipped but iOS-limited**
+### Downloads, lyrics and library
 
-| Area | What to expect on iOS |
-|---|---|
-| **Downloads** | Audio-only AAC in the app's Documents folder, with a Wi-Fi-only option. Folder selection remains Android-only. |
-| **Crossfade, loudness normalization** | The integration candidate overlaps eligible audio using two AVPlayer items. Loudness normalization remains planned for iOS. The equalizer uses an `MTAudioProcessingTap`. |
-| **Chromecast** | Google Cast is not implemented. The player's output sheet shows Apple's own route picker instead, which hands the existing session to AirPlay, Bluetooth or the speaker |
-| **QR scanning** (joining a Listen Together room) | The camera sheet says the scanner is not available; type the room code instead |
-| **Backup / restore, storage stats** | The archive and the storage numbers are Android file formats; the settings are hidden rather than writing a broken backup |
-| **Discord Rich Presence** | The OAuth redirect now returns to the app through its `limusic://` handler; the presence gateway itself is untested on iOS |
-| **Music videos, picture in picture** | Video renders in the player, but there is no PiP or background video yet |
-| **Widgets, CarPlay, Siri shortcuts** | The integration candidate includes small and medium Now Playing widgets. CarPlay and app-defined Siri shortcuts remain planned. |
-| **In-app updates** | Impossible on iOS by design: a new build means a new IPA |
+- Download songs, albums, playlists and liked songs for offline AAC playback. Background transfers
+  can recover after interruption, and completed audio is verified before it is marked available.
+  Wi-Fi-only downloads are optional.
+- Follow synchronized lyrics with word timings where the provider supplies them, Japanese and
+  other supported romanization, and global or per-song timing adjustments. Retain lyrics for
+  downloaded tracks and use optional on-device translation on **iOS 18+** with supported languages.
+- Sign in to YouTube Music, switch accounts, browse and search, and find saved or downloaded tracks
+  in local search. Organize playlists with folders and smart rules.
+- Import compatible JSON playlists and export playlists as JSON, CSV or M3U8. Back up supported
+  settings through the native share sheet and restore them with a preview.
+- Explore listening statistics, share a yearly recap, and use Listen Together or Play Anywhere.
 
-The interface, the translations, the themes and the icons come from the Android app and are shared
-verbatim. A capability set in `PlatformCapabilities` now decides what is offered, so the iPhone UI
-no longer shows Android-only entries that would refuse every tap.
+### Appearance and iPhone integration
 
----
+- Choose Classic, Material 3 Expressive or Immersive player layouts, with animated covers,
+  artwork gestures, configurable haptics, and themes including AMOLED and cover-derived colours.
+- Use Now Playing Home Screen widgets. Interactive widget controls require **iOS 17+**.
+- Enable the optional Now Playing Live Activity on **iOS 16.1+**, with Dynamic Island on compatible
+  hardware. Interactive controls require **iOS 17+**.
+- Start playback, control transport, shuffle favorites, or open a named queue from the Shortcuts app.
+
+## Known limitations
+
+| Area | Current status |
+| --- | --- |
+| Lock Screen widgets | The Lock Screen widget issue remains open. System Now Playing controls and Home Screen widgets are separate. |
+| Siri | Siri voice commands remain inconsistent. Playback actions are available from the Shortcuts app. |
+| CarPlay | The opt-in source configuration is available. Apple entitlement approval, provisioning and head-unit validation remain outstanding. |
+| Audio processing | Persistent smart audio caching, beat-aligned AutoMix and true-peak limiting are unfinished. Explicit offline downloads and silence-aware AutoMix are available. |
+| Last.fm | Scrobbling is optional and requires a build configured with API credentials. The public prerelease ships unconfigured. |
+| Other iOS differences | Chromecast and picture-in-picture are unavailable. Downloads are stored in the app sandbox. Join Listen Together rooms by entering the room code. |
 
 ## Install
 
-There is no App Store build. Every release is an **unsigned IPA**, ready to sideload.
+The [v0.3.1 release](https://github.com/extremofr4n/limusic-ios/releases/tag/v0.3.1) provides an
+unsigned IPA for sideloading on **iOS 16.0 or later**.
 
-1. Download `Limusic-unsigned.ipa` from the [latest release](https://github.com/exlgame/limusic-ios/releases/latest).
-2. On a Windows or Mac computer, use [Sideloadly](https://sideloadly.io) (or
-   [AltStore](https://altstore.io)): plug the iPhone in, drop the IPA, sign in with your Apple ID.
-3. Open the app on the phone. The first launch asks iOS to trust the developer: approve it in
-   **Settings → General → VPN & Device Management**.
+1. Download `Limusic-iOS-v0.3.1.ipa` from **Assets**.
+2. Sign and sideload it with [Sideloadly](https://sideloadly.io), [AltStore](https://altstore.io) or
+   your Apple development setup. Widget support requires matching App Group capabilities for the
+   app and widget extension.
+3. Enable Developer Mode or trust the developer profile in **Settings → General → VPN & Device
+   Management** if prompted. Free Apple account signing generally requires renewal after seven days.
 
-With a free Apple ID the app is valid for **7 days** and you can keep **3 apps** signed at once;
-re-sideload to renew. A paid Apple Developer account ($99/year) gives a year and TestFlight.
+The in-app updater can tell you when an update is available and open its release page. Install the
+new IPA through your sideloading tool.
 
-Requires **iOS 16.0 or newer**, arm64. The app keeps its database and logs in its own Documents
-folder, which is visible in the Files app (`Limusic/logs` holds the app log and the boot trace).
+## Development status
 
-Since **v0.1.1** the IPA is a **Release** build (~30 MB IPA, ~113 MB installed), linked on CI with
-the lean whole-program options (devirtualization and static-initializer phases disabled, see
-`IOS-PORT.md` for the details). v0.1.0 was a Debug build (~44 MB IPA) while the Release link was
-still being solved; the app code is the same.
----
-
-## Roadmap
-
-**v0.1 — first public preview**
-- [x] Shared Kotlin core compiled for iOS (Room, Ktor/Darwin, QuickJS signature solver)
-- [x] Compose Multiplatform UI with iOS `actual`s for platform services
-- [x] AVPlayer backend with YouTube stream resolution, AAC/MP4 renditions and seek handling
-- [x] Now Playing panel, remote commands, audio interruptions and route changes
-- [x] Unsigned IPA pipeline on GitHub Actions, reproducible from a clean checkout
-- [x] Android-only settings hidden behind a capability set; version and release notes read from
-      this repository, not the Android one
-- [x] `limusic://` deep links (Discord sign-in redirect, shared tracks, room invites, shortcuts)
-- [x] The next two queue entries resolved while the current song plays, so skipping does not wait
-      on YouTube's API
-
-**v0.1.1 — playback that survives a dropped stream**
-- [x] Release build on CI with the lean whole-program link (v0.1.0 was Debug: ~44 MB IPA;
-      v0.1.1 is ~30 MB and starts faster)
-- [x] A track that stalls or dies mid-play is reloaded at the same second from a freshly signed
-      URL, up to three times, instead of stopping without a word
-- [x] The app log now says why playback stopped: every time-control change with its position,
-      AVFoundation's failed-to-play-to-end notification, audio interruptions, route changes, and
-      background/memory-warning breadcrumbs
-- [x] **Report a bug** and **Suggest a feature** open this repository's forms, not the Android one
-- [x] Playback and Data summaries no longer advertise the equalizer, crossfade, downloads or
-      backup rows this build hides
-
-**v0.1.2 — an update you can actually see**
-- [x] When a newer release exists, the app says so on open and offers the IPA's download page
-      (Settings → About → Check for updates works on iOS too)
-- [x] A track keeps its real length: AVFoundation read the fragmented googlevideo AAC as twice as
-      long, so the bar put "half" at the end of the audio and the clock ran on in silence
-- [x] A stall is detected on our own clock, not only through AVPlayer's notifications, and the
-      track is reloaded at the same second from a freshly signed URL
-
-**v0.2 — polish and the missing conveniences**
-- [x] Download tracks for offline playback: the AAC stream the player already uses, written to
-      `Documents/downloads/<videoId>.m4a` (`IosDownloadHandler`), played from disk by
-      `AvPlayerMediaPlayer`; progress and pause come from the existing library header, and the
-      library pass keeps the liked songs downloaded. Foreground only for now: iOS suspends the
-      transfer when the app leaves, and an interrupted file starts over
-- [x] A smoke test in CI that launches the app in the Simulator and checks it composed
-- [x] `OSLog` diagnostics and crash reports
-
-**v0.3 — native features**
-- [ ] Equalizer, crossfade and loudness normalization through `AVAudioEngine`
-- [x] AirPlay, Bluetooth and speaker routing through Apple's route picker
-- [ ] Picture in picture and background video
-- [ ] Widget (WidgetKit), Siri/Shortcuts intents, CarPlay
-- [ ] Keychain for cookies and tokens, privacy manifest
-
-**Later**
-- [ ] App Store distribution, TestFlight, iPad layout review
-- [ ] BotGuard PO tokens in `WKWebView` and HLS live streams (both currently return nothing)
-
----
+See the [changelog](CHANGELOG.md), [roadmap](ROADMAP.md), [Phase 2 status](PHASE-2.md) and
+[Phase 3 status](PHASE-3.md) for implementation history, testing and remaining work. For v0.3.1,
+see the [hotfix notes](docs/IOS-0.3.1.md) and
+[duration and startup investigation](docs/IOS-DURATION-INVESTIGATION.md).
 
 ## Community
 
@@ -187,8 +130,7 @@ Limusic for iOS is meant to grow with the people using it, not stay a one-person
   client needs them. Nothing goes through a third-party server.
 - **iOS substitutes**, in `*iosMain` source sets: `AVPlayer` + `AVAudioSession` for playback,
   `MPNowPlayingInfoCenter`/`MPRemoteCommandCenter` for the lock screen, NSURLSession/Ktor Darwin
-  for networking, `IosDownloadHandler` + `URLSession`-backed Ktor for offline files, Room's KMP
-  driver for storage, Coil with the Ktor fetcher for artwork.
+  for networking and background downloads, Room's KMP driver for storage, and Coil for artwork.
 - **The queue stays platform-neutral.** Items carry a `videoId`; the iOS player resolves it to a
   signed URL just before loading, prefers AAC in MP4 (AVPlayer has no WebM demuxer) and reuses a
   cached format row until it expires. A downloaded track short-circuits that lookup: the file on
@@ -202,20 +144,20 @@ core/data/             KMP data layer, AvPlayerMediaPlayer, Room, downloads
 core/domain/           models, repositories, the playback handler contract
 core/common/           shared utilities (config, logging, i18n helpers)
 iosApp/                XcodeGen shell: SwiftUI host + ComposeUIViewController
-.github/workflows/     ios-foundation (compile gate), ios-ipa (unsigned IPA)
-dist/                  last locally kept IPA
+.github/workflows/     iOS compilation, unsigned IPA and Intel validation workflows
+ci/apple/              Validation, packaging and bundle checks
 ```
 
 ---
 
 ## Build from source
 
-Requirements: **macOS with Xcode 16 or newer**, JDK 21, the Android SDK (Gradle configures the
-Android modules even for an iOS build), and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+Build on macOS with Xcode, JDK 21, the Android SDK for Gradle configuration and
+[XcodeGen](https://github.com/yonaskolb/XcodeGen). The v0.3.1 candidate was built with Xcode 26.0.1.
 
 ```bash
-# 1. Compile check for both Apple targets (no Xcode needed beyond the SDK)
-./gradlew :composeApp:compileKotlinIosArm64
+# 1. Compile check for device ARM64 and Apple Silicon simulator ARM64
+./gradlew :composeApp:compileKotlinIosArm64 :composeApp:compileKotlinIosSimulatorArm64
 
 # 2. Generate the Xcode project and build an unsigned app
 (cd iosApp && xcodegen generate)
@@ -228,10 +170,9 @@ mkdir -p Payload && cp -R build/Build/Products/Debug-iphoneos/Limusic.app Payloa
 zip -qry Limusic-unsigned.ipa Payload
 ```
 
-`ios-foundation` and `ios-ipa` run on a macOS GitHub runner and can be triggered by hand from the
-Actions tab. `ios-ipa` accepts `Debug` (default, fast) or `Release` (the published build: lean
-whole-program link, ~80 minutes, job timeout 150 minutes). The `Debug` commands above are the
-quick local loop; the Release build is best left to CI.
+GitHub Actions has manual workflows for iOS compilation and unsigned IPA generation. The
+**iOS IPA** workflow also offers Intel validation. The Intel path builds an ARM64 device IPA and
+exports validation evidence. Physical acceptance remains a separate check.
 
 Last.fm requires an API key and shared secret. The integration appears in Settings → Integrations
 and displays a setup message if credentials are missing. For local builds, add both to the
@@ -260,8 +201,9 @@ If the app fails to launch, open **Files → On My iPhone → Limusic → logs**
 - `crash.log` — the last uncaught Kotlin or Objective-C exception; it is folded into `app.log` at
   the next launch, then removed
 
-Attach them to a bug report. The app also copies a ready-made report to the clipboard from
-**Settings → About → Report a bug**.
+Use **Settings → About → Report a bug** to copy a report, then review it before posting.
+For inflated durations or playback that runs past the audio, use **Settings → About →
+Playback duration diagnostics** to copy or share a sanitized timing report.
 
 The same lines also go to Apple's unified log, under the `com.simohypers.limusic` subsystem and
 one category per area (`boot`, `player`, `network`, `ui`). On a Mac, connect the iPhone and run:
@@ -271,8 +213,9 @@ log stream --predicate 'subsystem == "com.simohypers.limusic"' --level debug
 ```
 
 Or open **Console.app**, select the phone, and filter on that subsystem. Signed URLs, cookies and
-tokens are stripped from these public entries; `app.log` keeps them and is the one to attach. On
-Windows or Linux, `idevicesyslog` from libimobiledevice reads the same stream. Signal-level crashes
+tokens are stripped from these public entries. Review any raw files and redact account data,
+signed URLs and device identifiers before sharing. On Windows or Linux, `idevicesyslog` from
+libimobiledevice reads the same stream. Signal-level crashes
 (segfault, watchdog kill, out of memory) do not run the exception hooks: `boot.log` is the trail
 there.
 
@@ -280,6 +223,7 @@ there.
 
 ## Credits
 
+- [Upstream LiMusic for iOS](https://github.com/exlgame/limusic-ios) by exlgame and its contributors.
 - [Limusic for Android](https://github.com/SimoHypers/limusic-android) and
   [Limusic](https://github.com/SimoHypers/limusic) by SimoHypers — the app this is a port of, and
   the source of nearly all of its code
