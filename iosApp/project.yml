@@ -23,10 +23,18 @@ targets:
     platform: iOS
     sources:
       - path: Limusic
+      - path: SharedWidget
+    dependencies:
+      - sdk: MediaToolbox.framework
+      - sdk: AudioToolbox.framework
+      - target: LimusicWidget
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.simohypers.limusic
         PRODUCT_NAME: Limusic
+        SWIFT_OBJC_BRIDGING_HEADER: Limusic/Audio/Audio-Bridging-Header.h
+        CLANG_ENABLE_OBJC_ARC: YES
         INFOPLIST_FILE: Limusic/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -37,20 +45,72 @@ targets:
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
+        CODE_SIGN_ENTITLEMENTS: Limusic.entitlements
         FRAMEWORK_SEARCH_PATHS:
           - "$(inherited)"
           - "$(SRCROOT)/../composeApp/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
         OTHER_LDFLAGS: "$(inherited) -framework ComposeApp"
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"
     preBuildScripts:
       - name: Build the Compose framework
         script: |
           cd "$SRCROOT/.."
           # Release links the whole app in one pass; the devirtualization analysis alone overflows
           # the CI runner's heap, so release builds skip it (see composeApp/build.gradle.kts).
-          EXTRA_ARGS=""
-          if [ "$CONFIGURATION" = "Release" ]; then EXTRA_ARGS="-Plimusic.leanReleaseLink=true"; fi
-          ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx6g -XX:+UseParallelGC -Dfile.encoding=UTF-8" $EXTRA_ARGS :composeApp:embedAndSignAppleFrameworkForXcode
+          set -- --no-daemon "-Dorg.gradle.jvmargs=-Xmx${LIMUSIC_GRADLE_HEAP:-6g} -XX:+UseParallelGC -Dfile.encoding=UTF-8"
+          if [ -n "${LIMUSIC_GRADLE_MAX_WORKERS:-}" ]; then
+            set -- "$@" --max-workers="$LIMUSIC_GRADLE_MAX_WORKERS" --no-parallel --no-configuration-cache
+          fi
+          if [ "$CONFIGURATION" = "Release" ]; then set -- "$@" -Plimusic.leanReleaseLink=true; fi
+          ./gradlew "$@" :composeApp:embedAndSignAppleFrameworkForXcode
         basedOnDependencyAnalysis: false
+  LimusicWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: LimusicWidget
+      - path: SharedWidget
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.simohypers.limusic.widget
+        INFOPLIST_FILE: LimusicWidget/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: LimusicWidget.entitlements
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        ENABLE_DEBUG_DYLIB: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
+  LimusicWidgetTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: WidgetNativeTests
+    dependencies:
+      - target: Limusic
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+        FRAMEWORK_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/../composeApp/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
+  IntegratedNativeTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: IntegrationTests
+      - path: AudioTestSupport
+    dependencies:
+      - target: Limusic
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+        FRAMEWORK_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/../composeApp/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
 schemes:
   Limusic:
     build:
@@ -60,3 +120,5 @@ schemes:
       config: Debug
     archive:
       config: Release
+    test:
+      targets: [IntegratedNativeTests, LimusicWidgetTests]

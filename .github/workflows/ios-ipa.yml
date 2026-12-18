@@ -18,19 +18,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-ipa-${{ github.ref }}
-  cancel-in-progress: true
+  group: ios-ipa-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   ipa:
-    # Intel macOS, not the 7 GB arm64 runner: the standard macos-15-intel VM has 14 GB and is
-    # still free for public repositories. Kotlin/Native cross-compiles the device slice
-    # (iosArm64) from x86_64; only iosSimulatorArm64 needs Apple Silicon, and this job never
-    # builds it. The extra RAM is what the Release whole-program link needs.
-    runs-on: macos-15-intel
+    # Debug uses the supported Apple Silicon host. Keep the larger Intel memory
+    # budget for the existing lean Release link until it is separately validated.
+    runs-on: ${{ inputs.configuration == 'Release' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 90
     env:
       CONFIGURATION: ${{ inputs.configuration }}
+      LIMUSIC_GRADLE_HEAP: ${{ inputs.configuration == 'Release' && '6g' || '4g' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -45,12 +44,20 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
-          restore-keys: konan-${{ runner.os }}-
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: konan-${{ runner.os }}-${{ runner.arch }}-
 
       # AGP configures every module even when only the iOS framework is built and wants an SDK path.
       - name: Point Gradle at the runner's Android SDK
         run: echo "sdk.dir=$ANDROID_HOME" >> local.properties
+
+      - name: Report build toolchain
+        run: |
+          uname -m
+          sysctl -n hw.memsize
+          java -version
+          xcodebuild -version
+          xcodebuild -showsdks
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -58,6 +65,12 @@ jobs:
       - name: Generate the Xcode project
         working-directory: iosApp
         run: xcodegen generate
+
+      - name: Test the widget snapshot
+        run: |
+          swiftc iosApp/SharedWidget/WidgetSnapshot.swift iosApp/SharedWidget/WidgetReloadGate.swift iosApp/WidgetTests/WidgetSnapshotChecks.swift \
+            -o "$RUNNER_TEMP/limusic-widget-checks"
+          "$RUNNER_TEMP/limusic-widget-checks"
 
       # Release links the whole Compose app in one whole-program pass. On the old 7 GB arm64
       # runner that pass died with 5 GB of heap, and at 8 GB on this 14 GB runner the static
@@ -94,6 +107,10 @@ jobs:
         run: |
           APP="$(find build/Build/Products -maxdepth 2 -name '*.app' -print -quit)"
           test -n "$APP"
+          WIDGET="$APP/PlugIns/LimusicWidget.appex"
+          test -x "$WIDGET/LimusicWidget"
+          test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw -o - "$WIDGET/Info.plist")" \
+            = "com.apple.widgetkit-extension"
           mkdir -p Payload
           cp -R "$APP" Payload/
           zip -qry Limusic-unsigned.ipa Payload

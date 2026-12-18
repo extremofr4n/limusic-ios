@@ -1,0 +1,23 @@
+# Copied next to the source checkout's project.yml. Never edits the baseline spec.
+include:
+  - project.yml
+targets:
+  NativeIntegrationTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: NativeValidationTests
+    dependencies:
+      - target: Limusic
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+        FRAMEWORK_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/../composeApp/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
+schemes:
+  Limusic:
+    test:
+      targets:
+        - NativeIntegrationTests

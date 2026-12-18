@@ -36,6 +36,11 @@ interface SongRepository {
     /** Inserts the songs that have no row yet, in one transaction. */
     suspend fun insertSongs(songs: List<SongEntity>)
 
+    /** Persists the entire iOS queue admission before a stream is resolved. */
+    suspend fun queueOfflineDownloads(songs: List<SongEntity>)
+
+    suspend fun pendingOfflineDownloads(): List<SongEntity>
+
     /** One write for many songs; rows already in [downloadState] are left alone. */
     suspend fun updateDownloadStates(
         videoIds: List<String>,
@@ -45,10 +50,12 @@ interface SongRepository {
     /**
      * Startup: songs a previous run left queued or downloading that the download index no longer
      * has in flight ([active]) go back to not downloaded, and [completed] ones are marked downloaded.
+     * With [preserveQueued], PREPARING rows are durable requests and survive reconciliation.
      */
     suspend fun reconcileDownloads(
         active: List<String>,
         completed: List<String>,
+        preserveQueued: Boolean = false,
     )
 
     /** After every download was removed: no song, playlist or album is downloaded any more. */

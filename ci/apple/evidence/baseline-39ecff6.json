@@ -1,0 +1,58 @@
+{
+  "recorded_date": "2026-12-14",
+  "provider": "Codemagic",
+  "build_ordinal": 3,
+  "build_id": null,
+  "build_url": null,
+  "evidence_origin": "Owner confirmation after independent ChatGPT review of downloaded validation artifacts; not re-inspected by this Codex session",
+  "source_sha": "e8e0c5b69aae05dac7108ff80928c286ee2122b6",
+  "pipeline_sha": "39ecff638c761f34c6b192dce58f895c67cff22b",
+  "xcode": "26.0.1",
+  "simulator": {
+    "device": "iPhone 16e",
+    "ios": "26.0"
+  },
+  "kotlin_native_compilation": "success",
+  "kotlin_simulator_tests": {
+    "passed": 7,
+    "failed": 0,
+    "skipped": 0
+  },
+  "hosted_swift_tests": {
+    "passed": 2,
+    "failed": 0,
+    "skipped": 0
+  },
+  "arm64_iphone_build": "success",
+  "android_sdk_installation_required": false,
+  "artifact": {
+    "name": "Limusic-unsigned.ipa",
+    "reported_size_mb": 42.48,
+    "exact_bytes": null,
+    "sha256": null,
+    "retained_by": "owner"
+  },
+  "physical_device_validated": true,
+  "feature_prs_validated": false,
+  "physical_device_validation": {
+    "evidence_origin": "Owner-reported manual acceptance, not rerun by this Codex session",
+    "device": "iPhone 17 Pro Max",
+    "ios_major": "27",
+    "ios_minor_or_build": null,
+    "signed": true,
+    "sideload_host": "Linux",
+    "signing_method": null,
+    "checks_passed": [
+      "Sign-in and music library loading",
+      "Song search",
+      "Music playback",
+      "Skip, pause and resume",
+      "Playback with screen locked",
+      "Lock screen media controls",
+      "Background playback",
+      "Playlists and favourites",
+      "Closing and reopening application"
+    ],
+    "ios16_device_validated": false
+  }
+}

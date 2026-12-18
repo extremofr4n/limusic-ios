@@ -78,6 +78,7 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import limusic.composeapp.generated.resources.Res
+import limusic.composeapp.generated.resources.download_restoration_failed
 import limusic.composeapp.generated.resources.artists
 import limusic.composeapp.generated.resources.checking_library
 import limusic.composeapp.generated.resources.downloaded_songs
@@ -288,7 +289,18 @@ fun DownloadsHeader(
             subtitleLines = 2,
             trailing = { Switch(checked = keepLibrary, onCheckedChange = onKeepLibrary) },
         )
-        if (queue.remaining > 0) {
+        if (queue.restorationFailed) {
+            DownloadsRow(
+                icon = LimusicIcons.Error,
+                title = stringResource(Res.string.download_restoration_failed),
+                trailing = {
+                    TextButton(onClick = { onPause(false) }) {
+                        Text(stringResource(Res.string.resume), color = MaterialTheme.colorScheme.primary)
+                    }
+                },
+            )
+        }
+        if (queue.remaining > 0 && !queue.restorationFailed) {
             val total = queue.done + queue.failed + queue.remaining
             val title =
                 when {

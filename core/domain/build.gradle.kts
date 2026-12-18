@@ -22,7 +22,9 @@ kotlin {
     // type, no Media3, no expect/actual. Room's runtime and paging-common both publish Apple
     // variants; KSP has nothing to generate until the database module (core/data) is converted.
     iosArm64()
-    iosSimulatorArm64()
+    iosSimulatorArm64 {
+        providers.gradleProperty("iosTestDeviceId").orNull?.let { testRuns["test"].deviceId = it }
+    }
 
     sourceSets {
         commonMain {

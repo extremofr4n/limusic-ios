@@ -4,8 +4,8 @@ package com.simohypers.limusic.lyrics.romanization
  * The Japanese analyzer's dictionary pack, on platforms where it is not part of the app.
  *
  * kuromoji's ipadic dictionary is ~13 MB of `.bin` resources. On Android those are excluded from
- * the APK and fetched once, on demand; on Desktop they still ship on the classpath, and iOS has no
- * analyzer at all — both of those answer [isReady] with true so nothing upstream ever asks them to
+ * the APK and fetched once, on demand; on Desktop they still ship on the classpath, and iOS uses the system
+ * Japanese lexicon — both of those answer [isReady] with true so nothing upstream ever asks them to
  * download. Same expect/actual shape as [PlatformRomanizer], which is this module's existing way
  * of splitting the two platform-bound romanizers from the ten pure-Kotlin ones.
  */

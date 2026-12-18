@@ -172,6 +172,18 @@ private fun imageLoader(context: PlatformContext): ImageLoader =
     ImageLoader
         .Builder(context)
         .components {
+            add(object : coil3.intercept.Interceptor {
+                override suspend fun intercept(chain: coil3.intercept.Interceptor.Chain): coil3.request.ImageResult {
+                    val original = chain.request.data as? String ?: return chain.proceed()
+                    val local = com.simohypers.limusic.data.mediaservice.retainedOfflineArtwork(original)
+                        ?: return chain.proceed()
+                    val request = chain.request.newBuilder().data(local)
+                        .memoryCacheKey(chain.request.memoryCacheKey ?: original).build()
+                    val retained = chain.withRequest(request).proceed()
+                    // A missing/unsupported/corrupt optional image must not break online artwork.
+                    return if (retained is coil3.request.ErrorResult) chain.proceed() else retained
+                }
+            })
             add(KtorNetworkFetcherFactory(httpClient = { platformHttpClient() }))
         }.diskCache(
             DiskCache
@@ -181,3 +193,18 @@ private fun imageLoader(context: PlatformContext): ImageLoader =
                 .build(),
         ).crossfade(true)
         .build()
+
+/** UIApplicationDelegate bridge: retained completion runs after native background events drain. */
+fun handleBackgroundDownloads(identifier: String, completion: BackgroundDownloadCompletion) {
+    com.simohypers.limusic.data.mediaservice.IosBackgroundDownloads.receiveEvents(identifier) {
+        completion.complete()
+    }
+}
+
+/** Exported as a Swift protocol: no ambiguous Kotlin Unit-returning block or Operation scheduling. */
+interface BackgroundDownloadCompletion {
+    fun complete()
+}
+
+/** A hosted test must distinguish the real app from the boot-error fallback controller. */
+fun nativeStartupSucceeded(): Boolean = booted && bootFailure == null
