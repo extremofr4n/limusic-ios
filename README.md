@@ -22,7 +22,7 @@ AVPlayer and Apple media controls on iOS.
 
 ## Development candidate
 
-Status: v0.3.2 (build 6). This candidate combines the upstream iOS changes with fork playback startup and queue-recovery fixes. It requires iPhone acceptance before publication.
+Status: v0.3.2 (build 7). This candidate combines the upstream iOS changes with fork playback startup and queue-recovery fixes. It requires iPhone acceptance before publication.
 
 ## Current release
 
