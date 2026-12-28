@@ -18,7 +18,7 @@ const val YOUTUBE_LOUDNESS_REFERENCE_LUFS = -7f
  * No value, or one outside ±20 dB, leaves the song as it is.
  */
 fun loudnessGain(loudnessDb: Float?): Float {
-    if (loudnessDb == null || loudnessDb !in -20f..20f) return 1f
+    if (loudnessDb == null || !loudnessDb.isFinite() || loudnessDb !in -20f..20f) return 1f
     val gainDb = LOUDNESS_TARGET_LUFS - (loudnessDb + YOUTUBE_LOUDNESS_REFERENCE_LUFS)
     return 10f.pow(minOf(gainDb, 0f) / 20f)
 }
@@ -150,8 +150,8 @@ fun crossfadeStepCount(
     fadeMs: Long,
     stepMs: Long = CROSSFADE_STEP_MS,
 ): Int {
-    val safeStep = stepMs.coerceAtLeast(1L)
-    return (fadeMs.coerceAtLeast(0L) / safeStep)
+    if (stepMs <= 0L) return 1
+    return (fadeMs.coerceAtLeast(0L) / stepMs)
         .coerceAtLeast(1L)
         .coerceAtMost(Int.MAX_VALUE.toLong())
         .toInt()

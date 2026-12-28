@@ -34,7 +34,8 @@ class PlaybackTransitionsTest {
     fun loudnessGainRejectsOutOfRangeAndNonFiniteValues() {
         assertEquals(1f, loudnessGain(Float.NaN))
         assertEquals(1f, loudnessGain(Float.POSITIVE_INFINITY))
-        assertClose(0.1f, loudnessGain(20f))
+        // +20 dB relative to -7 LUFS is +13 LUFS: attenuate by 27 dB to -14 LUFS.
+        assertClose(0.0447f, loudnessGain(20f))
         assertEquals(1f, loudnessGain(-20f))
         assertEquals(1f, loudnessGain(20.01f))
         assertEquals(1f, loudnessGain(-20.01f))
@@ -158,5 +159,6 @@ class PlaybackTransitionsTest {
         assertEquals(1, crossfadeStepCount(-100L))
         assertEquals(2, crossfadeStepCount(100L))
         assertEquals(1, crossfadeStepCount(5_000L, stepMs = 0L))
+        assertEquals(1, crossfadeStepCount(5_000L, stepMs = -10L))
     }
 }
