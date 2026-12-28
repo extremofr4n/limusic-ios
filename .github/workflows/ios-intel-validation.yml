@@ -1,6 +1,8 @@
 name: Intel iOS development IPA
 
 on:
+  push:
+    branches: [build/v0.3.2]
   workflow_dispatch:
     inputs:
       intel_image:
@@ -29,7 +31,7 @@ jobs:
       DEVELOPER_DIR: ${{ inputs.intel_image == 'macos-26-intel' && '/Applications/Xcode_26.5.app/Contents/Developer' || '/Applications/Xcode_26.0.1.app/Contents/Developer' }}
       LIMUSIC_IOS_SDK: ${{ inputs.intel_image == 'macos-26-intel' && '26.5' || '26.0' }}
       LIMUSIC_NATIVE_OUTPUT: /tmp/limusic-intel-validation
-      LIMUSIC_REVIEWED_SOURCE: 64aacc4d7b0f710f0881bb5d5b610f989354b3f1
+      LIMUSIC_REVIEWED_SOURCE: 1c18c96654e94d22a7a95ddd068ca9a9da7d4819
     steps:
       - uses: actions/checkout@v4
         with:
@@ -117,7 +119,7 @@ jobs:
         if: always() && steps.validation.outputs.ipa_ready == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: Limusic-iOS-v0.3.1-Intel-UNVERIFIED
+          name: Limusic-iOS-v0.3.2-Intel-UNVERIFIED
           path: ${{ env.LIMUSIC_NATIVE_OUTPUT }}/ipa/
           if-no-files-found: error
           compression-level: 0
