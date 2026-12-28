@@ -2,6 +2,9 @@ package com.simohypers.limusic.viewModel
 
 import androidx.lifecycle.viewModelScope
 import com.simohypers.limusic.domain.data.entities.SongEntity
+import com.simohypers.limusic.domain.utils.BlockList
+import com.simohypers.limusic.domain.utils.blockedArtists
+import com.simohypers.limusic.domain.utils.withoutBlockedCards
 import com.simohypers.limusic.domain.data.model.home.HomeItem
 import com.simohypers.limusic.domain.data.model.library.LibraryOverview
 import com.simohypers.limusic.domain.manager.DataStoreManager
@@ -22,6 +25,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.map
@@ -108,6 +112,10 @@ class HomeViewModel(
 
     init {
         homeJob = Job()
+        // A block from a menu on Home takes the artist off the shelves on screen too, no refetch.
+        viewModelScope.launch {
+            dataStoreManager.blockedArtists().distinctUntilChanged().drop(1).collect { list -> _homeItemList.update { it.withoutBlockedCards(BlockList(list)) } }
+        }
         // One trigger for everything that changes what Home shows: region, language, the YouTube
         // session and the mood chip. Four collectors used to start a full reload each at launch.
         // The short debounce also lets a new sign-in reach the scraper before the reload asks.

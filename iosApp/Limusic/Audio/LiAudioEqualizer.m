@@ -44,16 +44,36 @@ static void TapProcess(MTAudioProcessingTapRef tap,CMItemCount frames,MTAudioPro
     }
     if(totalChannels!=c->format.mChannelsPerFrame) { LiEQSetUnsupported(c->dsp); return; }
     for(CMItemCount frame=0;frame<*produced;frame++) {
+        float frameSamples[8];
         unsigned firstChannel=0;
         for(unsigned b=0;b<buffers->mNumberBuffers;b++) {
             AudioBuffer *buffer=&buffers->mBuffers[b];
-            for(unsigned channel=0;channel<buffer->mNumberChannels;channel++) {
-                size_t sample=(size_t)frame*buffer->mNumberChannels+channel;
-                if(isFloat) ((float *)buffer->mData)[sample]=LiEQSample(c->dsp,((float *)buffer->mData)[sample],firstChannel+channel);
-                else {
-                    float value=((int16_t *)buffer->mData)[sample]/32768.0f;
-                    double scaled=LiEQSample(c->dsp,value,firstChannel+channel)*32768.0;
-                    ((int16_t *)buffer->mData)[sample]=(int16_t)fmax(-32768,fmin(32767,scaled));
+            size_t base=(size_t)frame*buffer->mNumberChannels;
+            if(isFloat) {
+                float *data=(float *)buffer->mData;
+                for(unsigned channel=0;channel<buffer->mNumberChannels;channel++)
+                    frameSamples[firstChannel+channel]=data[base+channel];
+            } else {
+                int16_t *data=(int16_t *)buffer->mData;
+                for(unsigned channel=0;channel<buffer->mNumberChannels;channel++)
+                    frameSamples[firstChannel+channel]=data[base+channel]/32768.0f;
+            }
+            firstChannel+=buffer->mNumberChannels;
+        }
+        LiEQProcessFrame(c->dsp,frameSamples,totalChannels);
+        firstChannel=0;
+        for(unsigned b=0;b<buffers->mNumberBuffers;b++) {
+            AudioBuffer *buffer=&buffers->mBuffers[b];
+            size_t base=(size_t)frame*buffer->mNumberChannels;
+            if(isFloat) {
+                float *data=(float *)buffer->mData;
+                for(unsigned channel=0;channel<buffer->mNumberChannels;channel++)
+                    data[base+channel]=frameSamples[firstChannel+channel];
+            } else {
+                int16_t *data=(int16_t *)buffer->mData;
+                for(unsigned channel=0;channel<buffer->mNumberChannels;channel++) {
+                    double scaled=(double)frameSamples[firstChannel+channel]*32768.0;
+                    data[base+channel]=(int16_t)fmax(-32768,fmin(32767,scaled));
                 }
             }
             firstChannel+=buffer->mNumberChannels;
@@ -88,17 +108,20 @@ static char association;
     [old.watchdog invalidate]; old.watchdog=nil; old.callback=nil;
     item.audioMix=nil; objc_setAssociatedObject(item,&association,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
-+ (void)applyToItem:(AVPlayerItem *)item bands:(NSString *)csv preamp:(double)preamp callback:(void (^)(NSString *))callback {
++ (void)applyToItem:(AVPlayerItem *)item bands:(NSString *)csv preamp:(double)preamp loudnessGain:(double)loudnessGain callback:(void (^)(NSString *))callback {
     if(!NSThread.isMainThread) {
-        dispatch_async(dispatch_get_main_queue(),^{ [self applyToItem:item bands:csv preamp:preamp callback:callback]; }); return;
+        dispatch_async(dispatch_get_main_queue(),^{ [self applyToItem:item bands:csv preamp:preamp loudnessGain:loudnessGain callback:callback]; }); return;
     }
+    if(!isfinite(loudnessGain) || loudnessGain<0) loudnessGain=1;
+    if(loudnessGain>1) loudnessGain=1;
     NSArray<NSString *> *parts=[csv componentsSeparatedByString:@","]; double gains[10]={0};
-    BOOL flat=preamp==0;
+    BOOL flat=preamp==0 && fabs(loudnessGain-1.0)<1e-6;
     for(int b=0;b<10;b++) { gains[b]=b<parts.count?parts[b].doubleValue:0; if(gains[b]!=0) flat=NO; }
     LiAudioEqualizer *existing=objc_getAssociatedObject(item,&association);
     if(flat) {
         if(existing && item.audioMix) {
-            LiEQConfigure(existing->_dsp,gains,preamp); existing.flatRequested=YES;
+            LiEQConfigure(existing->_dsp,gains,preamp); LiEQSetLoudness(existing->_dsp,loudnessGain);
+            existing.flatRequested=YES;
             [existing.watchdog invalidate]; existing.watchdog=nil;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
                 if(objc_getAssociatedObject(item,&association)==existing && existing.flatRequested) [self detachItem:item];
@@ -108,7 +131,8 @@ static char association;
     }
     if(existing && !existing.flatRequested && !existing->_reported && LiEQStatus(existing->_dsp)>=0 &&
        (item.audioMix || existing.loading)) {
-        LiEQConfigure(existing->_dsp,gains,preamp); existing.callback=callback;
+        LiEQConfigure(existing->_dsp,gains,preamp); LiEQSetLoudness(existing->_dsp,loudnessGain);
+        existing.callback=callback;
         if(!existing.loading) callback(nil);
         return;
     }
@@ -116,7 +140,7 @@ static char association;
     LiAudioEqualizer *processor=[LiAudioEqualizer new]; processor.item=item;
     processor.callback=callback; processor.loading=YES;
     if(!processor->_dsp) { callback(@"Equalizer cannot initialize lock-free audio processing."); return; }
-    LiEQConfigure(processor->_dsp,gains,preamp);
+    LiEQConfigure(processor->_dsp,gains,preamp); LiEQSetLoudness(processor->_dsp,loudnessGain);
     objc_setAssociatedObject(item,&association,processor,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     __weak AVPlayerItem *weakItem=item;
     AVAsset *asset=item.asset;

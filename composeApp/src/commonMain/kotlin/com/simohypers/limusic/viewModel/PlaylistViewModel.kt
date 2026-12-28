@@ -23,14 +23,17 @@ import com.simohypers.limusic.domain.repository.LocalPlaylistRepository
 import com.simohypers.limusic.domain.repository.PlaylistRepository
 import com.simohypers.limusic.domain.repository.SongRepository
 import com.simohypers.limusic.domain.repository.collectionDownload
+import com.simohypers.limusic.domain.utils.BlockList
 import com.simohypers.limusic.domain.utils.PlaylistSort
 import com.simohypers.limusic.domain.utils.PlaylistSortMenu
 import com.simohypers.limusic.domain.utils.Resource
+import com.simohypers.limusic.domain.utils.blockedArtists
 import com.simohypers.limusic.domain.utils.isRadioPlaylistId
 import com.simohypers.limusic.domain.utils.toListVideoId
 import com.simohypers.limusic.domain.utils.toPlaylistEntity
 import com.simohypers.limusic.domain.utils.toSongEntity
 import com.simohypers.limusic.domain.utils.toTrack
+import com.simohypers.limusic.domain.utils.withoutBlocked
 import com.simohypers.limusic.logger.Logger
 import com.simohypers.limusic.viewModel.PlaylistUIState.Error
 import com.simohypers.limusic.viewModel.PlaylistUIState.Loading
@@ -46,10 +49,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.singleOrNull
@@ -90,6 +95,19 @@ class PlaylistViewModel(
     private val playlistRepository: PlaylistRepository,
 ) : BaseViewModel() {
     val downloadUtils: DownloadHandler by inject<DownloadHandler>()
+    private val dataStoreManager: DataStoreManager by inject<DataStoreManager>()
+
+    // Blocked artists are hidden from every playlist view and action, while the stored rows stay
+    // raw so unblocking brings them back.
+    private val blockedFlow: Flow<BlockList> =
+        dataStoreManager.blockedArtists().map(::BlockList).distinctUntilChanged()
+    private val blocked: StateFlow<BlockList> =
+        blockedFlow.stateIn(
+            viewModelScope,
+            Eagerly,
+            BlockList(emptyList()),
+        )
+
     private var _uiState = MutableStateFlow<PlaylistUIState>(Loading)
     val uiState: StateFlow<PlaylistUIState> = _uiState
 
@@ -103,15 +121,35 @@ class PlaylistViewModel(
     // Downloaded = asked for; how many of the songs stored with it have landed is the progress.
     @OptIn(ExperimentalCoroutinesApi::class)
     val download =
-        _playlistEntity
-            .map { (it?.downloadState == STATE_DOWNLOADED) to it?.tracks.orEmpty() }
+        combine(_playlistEntity, blocked) { entity, blocks ->
+            Triple(entity?.downloadState == STATE_DOWNLOADED, entity?.tracks.orEmpty(), blocks)
+        }
             .distinctUntilChanged()
-            .flatMapLatest { (kept, ids) -> songRepository.collectionDownload(kept, ids, downloadUtils.queue.map { it.trackProgress }.distinctUntilChanged()) }
+            .flatMapLatest { (kept, ids, blocks) ->
+                if (!kept || ids.isEmpty() || blocks.isEmpty()) {
+                    songRepository.collectionDownload(kept, ids, downloadUtils.queue.map { it.trackProgress }.distinctUntilChanged())
+                } else {
+                    flow {
+                        val songs = songRepository.getSongsByListVideoId(ids.distinct()).first()
+                        emitAll(songRepository.collectionDownload(kept, songs.withoutBlocked(blocks).map { it.videoId }, downloadUtils.queue.map { it.trackProgress }.distinctUntilChanged()))
+                    }
+                }
+            }
             .stateIn(viewModelScope, WhileSubscribed(1000), CollectionDownload())
     val liked = _playlistEntity.map { it?.liked == true }.stateIn(viewModelScope, WhileSubscribed(1000), false)
 
     private var _tracks = MutableStateFlow<List<Track>>(emptyList())
-    val tracks: StateFlow<List<Track>> = _tracks
+    val tracks: StateFlow<List<Track>> =
+        combine(_tracks, blocked) { rows, blocks -> rows.withoutBlocked(blocks) }
+            .stateIn(viewModelScope, Eagerly, emptyList())
+
+    /** Rows currently hidden by the block list, off the header's total. */
+    val blockedTrackCount: StateFlow<Int> =
+        combine(_tracks, blocked) { rows, blocks ->
+            if (blocks.isEmpty()) 0 else rows.count { blocks.blocks(it) }
+        }.stateIn(viewModelScope, Eagerly, 0)
+
+    private fun visibleTracks(): List<Track> = _tracks.value.withoutBlocked(blocked.value)
 
     private var _tracksListState = MutableStateFlow<ListState>(ListState.IDLE)
     val tracksListState: StateFlow<ListState> = _tracksListState
@@ -129,7 +167,6 @@ class PlaylistViewModel(
     private var mutationRevision = 0L
 
     // --- sorting (PlaylistSorting.kt, desktop's playlist page) ---
-    private val dataStoreManager: DataStoreManager by inject<DataStoreManager>()
     private var playlistId = ""
 
     private val _sortState = MutableStateFlow(PlaylistSortState())
@@ -138,8 +175,12 @@ class PlaylistViewModel(
     /** The rows in the order on screen. Search filters these. */
     @OptIn(ExperimentalCoroutinesApi::class)
     val sortedTracks: StateFlow<List<Track>> =
-        combine(_tracks, _sortState.map { it.copy(resorting = false) }.distinctUntilChanged()) { t, s -> t to s }
-            .mapLatest { (t, s) -> ordered(t, s) }
+        combine(
+            _tracks,
+            blocked,
+            _sortState.map { it.copy(resorting = false) }.distinctUntilChanged(),
+        ) { t, b, s -> Triple(t, b, s) }
+            .mapLatest { (t, b, s) -> ordered(t.withoutBlocked(b), s) }
             .stateIn(viewModelScope, Eagerly, emptyList())
 
     private suspend fun ordered(
@@ -234,7 +275,7 @@ class PlaylistViewModel(
     /** Hands [play] the rows in the order on screen, with the token for the pages behind them. */
     private fun withQueueTracks(play: (List<Track>, String?) -> Unit) {
         // Ordered here, so the queue needs every page first, and it is a snapshot with no token.
-        if (_sortState.value.localSorting) getFullTracks { play(it, null) } else play(tracks.value, continuation.value)
+        if (_sortState.value.localSorting) getFullTracks { play(it, null) } else play(visibleTracks(), continuation.value)
     }
 
     private fun resetData() {
@@ -555,7 +596,7 @@ class PlaylistViewModel(
         data: PlaylistState,
         dynamic: Boolean?,
     ) {
-        val loadedList = tracks.value
+        val loadedList = visibleTracks()
         if (loadedList.isEmpty()) {
             makeToast(getString(Res.string.playlist_is_empty))
             return
@@ -599,7 +640,7 @@ class PlaylistViewModel(
             }
 
             PlaylistUIEvent.PlayAll -> {
-                if (tracks.value.isEmpty()) {
+                if (visibleTracks().isEmpty()) {
                     makeToast(
                         getString(Res.string.playlist_is_empty),
                     )
@@ -681,7 +722,7 @@ class PlaylistViewModel(
     /** Walks in every page, then calls [callback] once with the whole list, in the order on screen. */
     fun getFullTracks(callback: (List<Track>) -> Unit) {
         viewModelScope.launch {
-            if (busy(Res.string.loading_playlist) { walkAll() }) callback(ordered(tracks.value))
+            if (busy(Res.string.loading_playlist) { walkAll() }) callback(ordered(visibleTracks()))
         }
     }
 
@@ -701,8 +742,8 @@ class PlaylistViewModel(
         _playlistEntity.value
             ?.takeIf { listFromYouTube }
             ?.copy(
-                tracks = tracks.value.toListVideoId(),
-                trackCount = tracks.value.size,
+                tracks = _tracks.value.toListVideoId(),
+                trackCount = _tracks.value.size,
             )?.let {
                 playlistRepository.insertAndReplacePlaylist(it)
                 // The download count reads this row: Play all or select all refresh it too.

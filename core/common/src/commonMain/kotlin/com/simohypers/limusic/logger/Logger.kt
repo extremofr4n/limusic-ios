@@ -109,6 +109,40 @@ object Logger {
     }
 }
 
+/** A URL loses its query and fragment: the signed part never reaches a log. */
+private val URL_WITH_QUERY = Regex("(https?://[^\\s?#]+)[?#][^\\s]*")
+
+/** Any URL in an exception summary is replaced as a whole. */
+private val ANY_URL = Regex("https?://[^\\s,}\\]]+")
+
+/** `Bearer …` and the query names that carry credentials. */
+private val BEARER = Regex("(?i)bearer\\s+[A-Za-z0-9._~+/=-]+")
+private val ASSIGNMENT =
+    Regex(
+        "(?i)\\b(access_token|refresh_token|token|authorization|cookie|password|sig|signature|key|po_token|visitor_data|cpn)=([^&\\s,;]+)",
+    )
+
+/** Lowercase only, so Foundation's `Code=-1009` error fields stay readable. */
+private val OAUTH_CODE = Regex("\\bcode=([^&\\s,;]+)")
+
+internal fun redactSecrets(text: String): String =
+    text
+        .replace(URL_WITH_QUERY, "$1?[redacted]")
+        .replace(BEARER, "Bearer [redacted]")
+        .replace(OAUTH_CODE, "code=[redacted]")
+        .replace(ASSIGNMENT, "$1=[redacted]")
+
+/**
+ * Short, URL-free reason for a failed operation. Ktor's Darwin exceptions embed the full request
+ * URL (signed query included) in their message, so the raw exception text never goes to a log.
+ */
+fun Throwable.logSummary(): String {
+    val name = this::class.simpleName ?: "Error"
+    val firstLine = message?.lineSequence()?.firstOrNull()?.trim().orEmpty()
+    if (firstLine.isEmpty()) return name
+    return "$name: ${redactSecrets(firstLine.replace(ANY_URL, "[url]"))}".take(200)
+}
+
 /** A rolling log file that takes [minSeverity] and above only. */
 private class LevelFileWriter(
     directory: Path,
@@ -141,7 +175,7 @@ private object LogLineFormatter : MessageStringFormatter {
         severity: Severity?,
         tag: Tag?,
         message: Message,
-    ): String = "${severity?.name?.first() ?: '-'}/${tag?.tag.orEmpty()}: ${message.message}"
+    ): String = "${severity?.name?.first() ?: '-'}/${tag?.tag.orEmpty()}: ${redactSecrets(message.message)}"
 }
 
 enum class LogLevel {

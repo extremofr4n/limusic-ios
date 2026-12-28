@@ -91,4 +91,6 @@ class IosPlaybackSource(
     val loudnessDb: Float?,
     val extractorDurationMs: Long? = null,
     val extractorCatalogSeconds: Int? = null,
+    val contentLength: Long? = null,
+    val mimeType: String? = null,
 )

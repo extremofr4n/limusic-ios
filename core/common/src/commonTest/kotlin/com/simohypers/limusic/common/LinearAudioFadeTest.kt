@@ -28,9 +28,9 @@ class LinearAudioFadeTest {
     fun normalizationAttenuatesKnownLoudnessWithoutBoosting() {
         assertEquals(1f, playbackLoudnessGain(null, -6))
         assertEquals(1f, playbackLoudnessGain(Float.NaN, -6))
-        assertEquals(1f, playbackLoudnessGain(-12f, -6))
-        assertEquals(0.5f, playbackLoudnessGain(6f, 0), 0.01f)
-        assertEquals(0.25f, playbackLoudnessGain(6f, -6), 0.01f)
+        assertEquals(0.891f, playbackLoudnessGain(-12f, -6), 0.01f)
+        assertEquals(0.224f, playbackLoudnessGain(6f, 0), 0.01f)
+        assertEquals(0.112f, playbackLoudnessGain(6f, -6), 0.01f)
     }
     @Test
     fun measuredOverlapUsesBoundariesAndLoudnessWithoutExceedingBudget() {

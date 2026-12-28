@@ -24,6 +24,7 @@ interface NativeEqualizerRenderer {
         item: AVPlayerItem,
         bandsCsv: String,
         preampDb: Double,
+        loudnessGain: Double,
         result: NativeEqualizerResult,
     )
 
@@ -38,12 +39,14 @@ fun installNativeEqualizer(renderer: NativeEqualizerRenderer) {
                 item: AVPlayerItem,
                 bandsCsv: String,
                 preampDb: Double,
+                loudnessGain: Double,
                 result: (String?) -> Unit,
             ) {
                 renderer.apply(
                     item,
                     bandsCsv,
                     preampDb,
+                    loudnessGain,
                     object : NativeEqualizerResult {
                         override fun completed(error: String?) = result(error)
                     },
@@ -82,6 +85,7 @@ interface NativePlayerProbe {
     fun pause()
     fun play()
     fun next()
+    fun selectSecond()
     fun replaceUpcoming(url: String)
     fun append(url: String)
     fun seek(positionMs: Long)
@@ -110,6 +114,7 @@ fun createNativePlayerProbe(crossfade: Boolean, nativeQueue: Boolean): NativePla
         override fun pause() = probe.pause()
         override fun play() = probe.play()
         override fun next() = probe.next()
+        override fun selectSecond() = probe.selectSecond()
         override fun replaceUpcoming(url: String) = probe.replaceUpcoming(url)
         override fun append(url: String) = probe.append(url)
         override fun seek(positionMs: Long) = probe.seek(positionMs)

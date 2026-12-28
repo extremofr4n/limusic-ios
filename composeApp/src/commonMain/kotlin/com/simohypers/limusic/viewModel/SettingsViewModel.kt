@@ -62,6 +62,10 @@ import kotlinx.coroutines.withContext
 import org.koin.core.component.inject
 import com.simohypers.limusic.lastfm.isLastfmAvailable
 import org.jetbrains.compose.resources.getString as formatString
+import com.simohypers.limusic.domain.utils.BlockedArtist
+import com.simohypers.limusic.domain.utils.blockedArtists
+import com.simohypers.limusic.domain.utils.unblockArtist
+import limusic.composeapp.generated.resources.unblocked_artist
 import limusic.composeapp.generated.resources.Res
 import limusic.composeapp.generated.resources.backup_create_failed
 import limusic.composeapp.generated.resources.backup_create_success
@@ -930,6 +934,15 @@ class SettingsViewModel(
             dataStoreManager.radioAudioOnly.collect { radioAudioOnly ->
                 _radioAudioOnly.emit(radioAudioOnly)
             }
+        }
+    }
+
+    val blockedArtists: StateFlow<List<BlockedArtist>> =
+        dataStoreManager.blockedArtists().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun unblockArtist(artist: BlockedArtist) {
+        viewModelScope.launch {
+            if (dataStoreManager.unblockArtist(artist.key)) makeToast(formatString(Res.string.unblocked_artist, artist.name))
         }
     }
 

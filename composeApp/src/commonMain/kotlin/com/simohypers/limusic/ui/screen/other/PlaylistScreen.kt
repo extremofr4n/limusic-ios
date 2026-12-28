@@ -131,6 +131,7 @@ import limusic.composeapp.generated.resources.added_by
 import limusic.composeapp.generated.resources.collab
 import limusic.composeapp.generated.resources.error
 import limusic.composeapp.generated.resources.playlist
+import limusic.composeapp.generated.resources.playlist_is_empty
 import limusic.composeapp.generated.resources.radio
 import limusic.composeapp.generated.resources.search
 import limusic.composeapp.generated.resources.sort_by
@@ -164,6 +165,7 @@ fun PlaylistScreen(
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val pullToRefreshState = rememberPullToRefreshState()
     val removed by viewModel.removed.collectAsStateWithLifecycle()
+    val blockedTrackCount by viewModel.blockedTrackCount.collectAsStateWithLifecycle()
 
     var showSearchBar by rememberSaveable { mutableStateOf(false) }
     var searchBarHeightPx by remember { mutableStateOf(0) }
@@ -216,7 +218,7 @@ fun PlaylistScreen(
             }
         }
 
-    LaunchedEffect(key1 = shouldStartPaginate.value) {
+    LaunchedEffect(shouldStartPaginate.value, tracksListState, tracks.size) {
         Logger.d(tag, "shouldStartPaginate: ${shouldStartPaginate.value}")
         Logger.d(tag, "tracksListState: $tracksListState")
         Logger.d(tag, "Continuation: $continuation")
@@ -407,7 +409,7 @@ fun PlaylistScreen(
                                                 if (data.isRadio) {
                                                     stringResource(Res.string.unlimited)
                                                 } else {
-                                                    val count = data.trackCount - removed
+                                                    val count = (data.trackCount - removed - blockedTrackCount).coerceAtLeast(0)
                                                     pluralStringResource(Res.plurals.liked_songs_count, count, count)
                                                 },
                                                 data.duration,
@@ -439,6 +441,20 @@ fun PlaylistScreen(
                                     with(density) { searchBarHeightPx.toDp() },
                                 ),
                             )
+                        }
+                    }
+                    if (tracks.isEmpty() && tracksListState == ListState.PAGINATION_EXHAUST) {
+                        item(contentType = "empty") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(Res.string.playlist_is_empty),
+                                    style = typo().bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                     items(count = shownRows.size, key = { index ->
@@ -662,7 +678,7 @@ fun PlaylistScreen(
                     shown = shownRows,
                     // A radio pages on without end: what has loaded is all there is to pick.
                     complete = data.isRadio || (tracksListState == ListState.PAGINATION_EXHAUST && !sortState.resorting),
-                    total = data.trackCount - removed,
+                    total = (data.trackCount - removed - blockedTrackCount).coerceAtLeast(0),
                     loadRest = { viewModel.getFullTracks {} },
                     from = data.title,
                     onRemove =

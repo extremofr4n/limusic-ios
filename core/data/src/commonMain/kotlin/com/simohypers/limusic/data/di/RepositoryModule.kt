@@ -54,7 +54,7 @@ val repositoryModule =
         }
 
         single<ArtistRepository>(createdAtStart = true) {
-            ArtistRepositoryImpl(get(), get(), get())
+            ArtistRepositoryImpl(get(), get(), get(), get())
         }
 
         single<CommonRepository>(createdAtStart = true) {

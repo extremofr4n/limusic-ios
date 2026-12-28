@@ -1443,6 +1443,8 @@ class SharedViewModel(
     // Drives the Mix for you tab: YouTube hands an anonymous session no mixes at all.
     fun getYouTubeLoggedIn() = dataStoreManager.loggedIn
 
+    val appLanguage: StateFlow<String> = dataStoreManager.language.stateInStored("en-US")
+
     // Preferences can still be opening on a cold launch. Render with defaults while they load.
     val themeMode: StateFlow<String> = dataStoreManager.themeMode.stateInStored(DataStoreManager.THEME_MODE_DARK)
 

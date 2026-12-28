@@ -16,7 +16,7 @@ import co.touchlab.kermit.Tag
  *
  * Messages are public so they show up without a logging profile, so query strings — signed
  * googlevideo URLs, Discord codes, room invites — and the usual token/cookie assignments are
- * stripped first. The file log keeps the full line.
+ * stripped before either the file log or the unified log sees them.
  */
 fun iosOsLogWriter(): LogWriter = CategoryOsLogWriter()
 
@@ -82,19 +82,3 @@ private val NETWORK_PREFIXES =
     listOf("Auth", "CommonRepository", "Download", "Http", "LastFm", "ListenTogether", "Lyrics", "YouTube")
 
 private fun String.startsWithAny(prefixes: List<String>): Boolean = prefixes.any { startsWith(it) }
-
-/** A URL loses its query and fragment: the signed part never reaches a public log. */
-private val URL_WITH_QUERY = Regex("(https?://[^\\s?#]+)[?#][^\\s]*")
-
-/** `Bearer …` and the query names that carry credentials. */
-private val BEARER = Regex("(?i)bearer\\s+[A-Za-z0-9._~+/=-]+")
-private val ASSIGNMENT =
-    Regex(
-        "(?i)\\b(access_token|refresh_token|token|authorization|cookie|password|code|sig|signature|key|po_token|visitor_data|cpn)=([^&\\s,;]+)",
-    )
-
-internal fun redactSecrets(text: String): String =
-    text
-        .replace(URL_WITH_QUERY, "$1?[redacted]")
-        .replace(BEARER, "Bearer [redacted]")
-        .replace(ASSIGNMENT, "$1=[redacted]")

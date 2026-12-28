@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,6 +53,7 @@ import com.simohypers.limusic.domain.data.player.GenericMediaItem
 import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.domain.manager.DataStoreManager.Values.TRUE
 import com.simohypers.limusic.logger.Logger
+import com.simohypers.limusic.expect.LocalAppLocale
 import com.simohypers.limusic.expect.Orientation
 import com.simohypers.limusic.expect.currentOrientation
 import com.simohypers.limusic.ui.component.LimusicNavigationRail
@@ -124,6 +126,7 @@ fun App(
             BottomNavScreen.parseTabs(savedTabs).filter { it != BottomNavScreen.MixForYou || showMixForYouTab }
         }
 
+    val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val appearance by viewModel.appearance.collectAsStateWithLifecycle()
     val artworkColors by viewModel.artworkColors.collectAsStateWithLifecycle()
@@ -376,6 +379,12 @@ fun App(
     val isTablet = windowSize.isWidthAtLeastBreakpoint(WIDTH_DP_MEDIUM_LOWER_BOUND)
     val isTabletLandscape = isTablet && currentOrientation() == Orientation.LANDSCAPE
 
+    // Compose resources read the system locale. Android's AppCompatDelegate updates it; on iOS
+    // LocalAppLocale writes AppleLanguages. key() rebuilds the resource reads after a language
+    // change while the nav controller and App-level state stay alive outside the key.
+    LocalAppLocale.Provider(appLanguage) {
+        val appLocale = LocalAppLocale.current
+        key(appLocale) {
     AppTheme(
         themeMode = themeMode,
         appearance = appearance,
@@ -583,6 +592,8 @@ fun App(
                 }
             },
         )
+    }
+        }
     }
 }
 

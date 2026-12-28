@@ -1177,6 +1177,13 @@
         <item quantity="other">%1$d items</item>
     </plurals>
     <string name="go_to_artist">Go to artist</string>
+    <string name="block_artist">Block artist</string>
+    <string name="blocked_artist">Blocked %1$s</string>
+    <string name="unblocked_artist">Unblocked %1$s</string>
+    <string name="blocked_artists">Blocked artists</string>
+    <string name="blocked_artists_hint">Blocked artists are left out of radio, autoplay and recommendations. Playlists and albums you open still play everything in them.</string>
+    <string name="blocked_artists_empty">Nobody blocked yet. Use Block artist in a song’s menu or on an artist’s page.</string>
+    <string name="unblock">Unblock</string>
     <!-- YouTube account menu and sign-in, desktop Limusic's wording -->
     <string name="sign_in">Sign in</string>
     <string name="sign_in_hint">Sign in with your Google account to reach your YouTube Music library and playlists.</string>

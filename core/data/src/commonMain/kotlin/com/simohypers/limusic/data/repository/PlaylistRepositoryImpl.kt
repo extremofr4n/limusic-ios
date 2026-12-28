@@ -626,6 +626,8 @@ internal class PlaylistRepositoryImpl(
                                     Pair<PlaylistBrowse, String?>,
                                 >("Error"),
                             )
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             Logger.w("PlaylistRepositoryImpl", "getPlaylistData: $e")
                             emit(
@@ -635,6 +637,7 @@ internal class PlaylistRepositoryImpl(
                             )
                         }
                     }.onFailure { e ->
+                        if (e is CancellationException) throw e
                         Logger.e("getPlaylistData", e.message ?: "Error")
                         emit(
                             Resource.Error<

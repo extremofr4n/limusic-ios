@@ -38,8 +38,12 @@ import com.simohypers.limusic.domain.repository.LocalPlaylistRepository
 import com.simohypers.limusic.domain.repository.PlaylistRepository
 import com.simohypers.limusic.domain.repository.PodcastRepository
 import com.simohypers.limusic.domain.repository.SongRepository
+import com.simohypers.limusic.domain.utils.BlockList
 import com.simohypers.limusic.domain.utils.LocalResource
+import com.simohypers.limusic.domain.utils.blockList
+import com.simohypers.limusic.domain.utils.blockedArtists
 import com.simohypers.limusic.domain.utils.isRadioPlaylistId
+import com.simohypers.limusic.domain.utils.withoutBlocked
 import com.simohypers.limusic.domain.data.model.browse.album.Track
 import com.simohypers.limusic.domain.data.type.ArtistType
 import com.simohypers.limusic.domain.mediaservice.handler.DownloadHandler
@@ -49,6 +53,7 @@ import com.simohypers.limusic.domain.utils.toTrack
 import com.simohypers.limusic.viewModel.base.BaseViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +62,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
@@ -194,21 +201,53 @@ class LibraryViewModel(
     val refusedIds: StateFlow<Set<String>> =
         PlaybackRefusals.refusedIds.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
+    private val blocked: Flow<BlockList> =
+        dataStoreManager.blockedArtists().map(::BlockList).distinctUntilChanged()
+
+    /** The visible tracks of each downloaded collection, blocked artists left off its progress. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val downloadedVisibleTrackIds: StateFlow<Map<String, List<String>>> =
+        combine(downloadedPlaylist, blocked) { lists, blocks ->
+            lists.data.orEmpty() to blocks
+        }.flatMapLatest { (items, blocks) ->
+            flow {
+                val blockedIds =
+                    if (blocks.isEmpty()) {
+                        emptySet<String>()
+                    } else {
+                        val ids = items.flatMap { it.trackIds() }.distinct()
+                        if (ids.isEmpty()) {
+                            emptySet<String>()
+                        } else {
+                            songRepository
+                                .getSongsByListVideoId(ids)
+                                .first()
+                                .filter { blocks.blocks(it) }
+                                .mapTo(HashSet()) { it.videoId }
+                        }
+                    }
+                emit(items.associate { item -> item.libraryKey() to item.trackIds().filterNot { it in blockedIds } })
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
     /** Songs of the downloaded playlists and albums that are not on the phone, minus those YouTube refused. */
     val missingDownloads: StateFlow<List<String>> =
-        combine(downloadedPlaylist, downloadedIds, refusedIds) { lists, downloaded, refused ->
-            lists.data
-                .orEmpty()
-                .flatMap { it.trackIds() }
+        combine(downloadedVisibleTrackIds, downloadedIds, refusedIds) { visible, downloaded, refused ->
+            visible.values
+                .flatten()
                 .distinct()
                 .filter { it !in downloaded && it !in refused }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /** Asks again for the refused songs of these playlists and albums too. */
     fun retryMissingDownloads() {
-        val kept = downloadedPlaylist.value.data.orEmpty().flatMapTo(HashSet()) { it.trackIds() }
+        val kept = downloadedVisibleTrackIds.value.values.flatten().toHashSet()
         val ids = missingDownloads.value + PlaybackRefusals.forgetDownloadRefusals().filter { it in kept }
-        viewModelScope.launch { downloadHandler.downloadTracks(songRepository.getSongsByListVideoId(ids).first()) }
+        viewModelScope.launch {
+            downloadHandler.downloadTracks(
+                songRepository.getSongsByListVideoId(ids).first().withoutBlocked(dataStoreManager.blockList()),
+            )
+        }
     }
 
     fun setDownloadsPaused(paused: Boolean) = downloadHandler.setPaused(paused)
@@ -594,3 +633,12 @@ fun PlaylistType.trackIds(): List<String> =
         is LocalPlaylistEntity -> tracks
         else -> null
     }.orEmpty()
+
+/** Identifies a downloaded collection across the visible-id map and the grid rows. */
+fun PlaylistType.libraryKey(): String =
+    when (this) {
+        is PlaylistEntity -> "playlist:$id"
+        is AlbumEntity -> "album:$browseId"
+        is LocalPlaylistEntity -> "local:$id"
+        else -> "item:${playlistType()}:${this.hashCode()}"
+    }

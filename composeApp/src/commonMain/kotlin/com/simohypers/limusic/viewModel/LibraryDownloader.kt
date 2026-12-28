@@ -10,11 +10,13 @@ import com.simohypers.limusic.domain.repository.AlbumRepository
 import com.simohypers.limusic.domain.repository.LocalPlaylistRepository
 import com.simohypers.limusic.domain.repository.PlaylistRepository
 import com.simohypers.limusic.domain.repository.SongRepository
+import com.simohypers.limusic.domain.utils.blockList
 import com.simohypers.limusic.domain.utils.isRadioPlaylistId
 import com.simohypers.limusic.domain.utils.toAlbumEntity
 import com.simohypers.limusic.domain.utils.toListVideoId
 import com.simohypers.limusic.domain.utils.toPlaylistEntity
 import com.simohypers.limusic.domain.utils.toSongEntity
+import com.simohypers.limusic.domain.utils.withoutBlocked
 import com.simohypers.limusic.logger.Logger
 import kotlinx.coroutines.delay
 import kotlin.coroutines.cancellation.CancellationException
@@ -87,7 +89,7 @@ internal class LibraryDownloader : KoinComponent {
             if (albums == null) ok = false
             albums.orEmpty().forEach { ok = keepAlbum(it.browseId) && ok }
         } else {
-            downloadHandler.downloadTracks(songRepository.getLikedSongs().first())
+            downloadHandler.downloadTracks(songRepository.getLikedSongs().first().withoutBlocked(dataStoreManager.blockList()))
             playlistRepository
                 .getLikedPlaylists()
                 .first()
@@ -104,7 +106,9 @@ internal class LibraryDownloader : KoinComponent {
         downloadedPlaylistIds().filter { it !in kept }.forEach { keepPlaylist(it, onlyIfKept = true) }
         localPlaylistRepository.getAllLocalPlaylists().first().forEach { playlist ->
             if (playlist.downloadState != STATE_DOWNLOADED) localPlaylistRepository.updateLocalPlaylistDownloadState(STATE_DOWNLOADED, playlist.id)
-            downloadHandler.downloadTracks(localPlaylistRepository.getFullPlaylistTracks(playlist.id))
+            downloadHandler.downloadTracks(
+                localPlaylistRepository.getFullPlaylistTracks(playlist.id).withoutBlocked(dataStoreManager.blockList()),
+            )
         }
         Logger.i(TAG, "Library download pass done, complete: $ok")
         return ok
@@ -149,7 +153,7 @@ internal class LibraryDownloader : KoinComponent {
         )
         if (existing != null) playlistRepository.refreshPlaylistInfo(browse)
         if (existing?.downloadState != STATE_DOWNLOADED) playlistRepository.updatePlaylistDownloadState(browse.id, STATE_DOWNLOADED)
-        downloadHandler.downloadTracks(tracks.map { it.toSongEntity() })
+        downloadHandler.downloadTracks(tracks.withoutBlocked(dataStoreManager.blockList()).map { it.toSongEntity() })
         return true
     }
 

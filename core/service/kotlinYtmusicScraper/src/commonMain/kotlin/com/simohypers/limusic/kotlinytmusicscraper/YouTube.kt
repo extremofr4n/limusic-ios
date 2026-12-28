@@ -1381,8 +1381,9 @@ class YouTube {
 
     /**
      * A playable stream for [videoId], found the way desktop Limusic's orchestrator finds one:
-     * WEB_REMIX, then VISIONOS, then TVHTML5_SIMPLY. A client that refuses hands over to the next,
-     * and a client's audio is used only once its last bytes come back ([Ytmusic.servesToTheEnd]).
+     * WEB_REMIX, then VISIONOS (0.1, and 1.02 only when 0.1 refuses), then TVHTML5_SIMPLY. A client
+     * that refuses hands over to the next, and a client's audio is used only once its last bytes
+     * come back ([Ytmusic.servesToTheEnd]).
      *
      * The response carries the winning client's formats, each with a ready-to-play URL, and
      * WEB_REMIX's metadata and loudness whichever client won.
@@ -1485,7 +1486,7 @@ class YouTube {
                 // Too many requests: the next client would only add to the pile.
                 if (e.isRateLimit) throw e
                 if (e is ClientRequestException || e is SerializationException) answered = true
-                Logger.w(TAG, "${client.clientName} /player failed for $videoId: ${e.message?.substringBefore('\n')}")
+                Logger.w(TAG, "${client.label} /player failed for $videoId: ${e.message?.substringBefore('\n')}")
                 lastError = e
                 null
             }
@@ -1529,7 +1530,8 @@ class YouTube {
         // The first direct client's OK answer that carries an HLS master (#802), for when no file
         // validates. Not a web client's: its playlist would need the `n` and PoToken work too.
         var hlsSource: Pair<YouTubeClient, PlayerResponse>? = null
-        for (client in listOf(STREAM_WEB_REMIX, YouTubeClient.VISIONOS, YouTubeClient.TVHTML5_SIMPLY)) {
+        var visionOsRefused = false
+        for (client in listOf(STREAM_WEB_REMIX, YouTubeClient.VISIONOS, YouTubeClient.VISIONOS_1_02, YouTubeClient.TVHTML5_SIMPLY)) {
             val response =
                 when (client) {
                     STREAM_WEB_REMIX -> {
@@ -1539,10 +1541,14 @@ class YouTube {
                         }
                         main
                     }
-                    YouTubeClient.VISIONOS ->
+                    YouTubeClient.VISIONOS, YouTubeClient.VISIONOS_1_02 -> {
+                        // 1.02 only stands in for a 0.1 that refused: where 0.1 answers, its files play
+                        // whole and 1.02's can be cut off (measured 2026-12-11).
+                        if (client == YouTubeClient.VISIONOS_1_02 && !visionOsRefused) continue
                         playerOrNull(client) {
                             ytMusic.player(client, videoId, playlistId, cpn = null, setLogin = false).body<PlayerResponse>()
-                        }
+                        }.also { if (client == YouTubeClient.VISIONOS) visionOsRefused = playerRefused(it, lastError) }
+                    }
                     // TVHTML5_SIMPLY: without a token it is a guaranteed refusal, so it costs nothing then.
                     else -> {
                         val session = poTokens?.session ?: continue
@@ -1560,11 +1566,12 @@ class YouTube {
                         }
                     }
                 } ?: continue
-            // Every client here but VISIONOS is a web one: ciphered, `n`-bound and PoToken-bound.
-            val web = client != YouTubeClient.VISIONOS
+            // Every client here but VISIONOS (either version) is a web one: ciphered, `n`-bound and
+            // PoToken-bound.
+            val web = client.clientName != YouTubeClient.VISIONOS.clientName
             val status = response.playabilityStatus
             if (status.status != "OK") {
-                Logger.w(TAG, "${client.clientName} refused $videoId: ${status.status} ${status.reason}")
+                Logger.w(TAG, "${client.label} refused $videoId: ${status.status} ${status.reason}")
                 refusals += status
                 continue
             }
@@ -1575,16 +1582,16 @@ class YouTube {
                 }
             val audio = streams?.adaptiveFormats?.filter { it.isAudio }?.maxByOrNull { it.bitrate }
             if (streams == null || audio == null) {
-                Logger.w(TAG, "${client.clientName} gave $videoId no playable audio")
+                Logger.w(TAG, "${client.label} gave $videoId no playable audio")
                 continue
             }
             // ponytail: probes the best audio, not the itag the quality setting will pick. Every URL
             // of one response shares its signature, n and client, which is what a cap follows.
             val withPot = web && poTokens != null
-            when (ytMusic.servesToTheEnd(audio.url!!, audio.contentLength, client.clientName)) {
+            when (ytMusic.servesToTheEnd(audio.url!!, audio.contentLength, client.label)) {
                 true -> {}
                 false -> {
-                    Logger.w(TAG, "${client.clientName} stream for $videoId refused before its end (itag ${audio.itag}, PoToken $withPot)")
+                    Logger.w(TAG, "${client.label} stream for $videoId refused before its end (itag ${audio.itag}, PoToken $withPot)")
                     if (withPot) ytMusic.webPoTokenRefused()
                     streamRefused = true
                     continue
@@ -1595,8 +1602,8 @@ class YouTube {
                     continue
                 }
             }
-            ExtractSource.record(videoId, client.clientName + if (withPot) " · PoToken" else "")
-            Logger.i(TAG, "$videoId: ${client.clientName} plays to the end (itag ${audio.itag}, PoToken $withPot)")
+            ExtractSource.record(videoId, client.label + if (withPot) " · PoToken" else "")
+            Logger.i(TAG, "$videoId: ${client.label} plays to the end (itag ${audio.itag}, PoToken $withPot)")
             val merged =
                 response.copy(
                     streamingData = streams,
@@ -1629,8 +1636,8 @@ class YouTube {
         val hls = hlsSource?.takeIf { streamRefused }
         if (hls != null) {
             val (client, response) = hls
-            hlsAudioFallback(videoId, client.clientName, response.streamingData!!.hlsManifestUrl!!, lowAudioQuality)?.let { mediaPlaylist ->
-                ExtractSource.record(videoId, client.clientName + " · HLS")
+            hlsAudioFallback(videoId, client.label, response.streamingData!!.hlsManifestUrl!!, lowAudioQuality)?.let { mediaPlaylist ->
+                ExtractSource.record(videoId, client.label + " · HLS")
                 val merged =
                     response.copy(
                         streamingData = response.streamingData.copy(hlsManifestUrl = mediaPlaylist, formats = emptyList(), adaptiveFormats = emptyList()),
@@ -2360,6 +2367,20 @@ class YouTube {
 
     }
 }
+
+/**
+ * Whether a /player call refused outright: a 4xx (VISIONOS 0.1's "400 Precondition check failed"
+ * since 2026-12-11) or an answer that is not OK. [error] counts only when there is no [answer];
+ * a network failure is not a refusal.
+ */
+internal fun playerRefused(
+    answer: PlayerResponse?,
+    error: Throwable?,
+): Boolean = answer?.let { it.playabilityStatus.status != "OK" } ?: (error is ClientRequestException)
+
+/** The client's name in logs and the stream source, with the version for VISIONOS, which has two. */
+private val YouTubeClient.label: String
+    get() = if (clientName == YouTubeClient.VISIONOS.clientName) "$clientName $clientVersion" else clientName
 
 /**
  * What to report when no client gave a stream. [main] is WEB_REMIX's status, [refusals] every
