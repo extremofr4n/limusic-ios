@@ -31,7 +31,7 @@ jobs:
       DEVELOPER_DIR: ${{ inputs.intel_image == 'macos-26-intel' && '/Applications/Xcode_26.5.app/Contents/Developer' || '/Applications/Xcode_26.0.1.app/Contents/Developer' }}
       LIMUSIC_IOS_SDK: ${{ inputs.intel_image == 'macos-26-intel' && '26.5' || '26.0' }}
       LIMUSIC_NATIVE_OUTPUT: /tmp/limusic-intel-validation
-      LIMUSIC_REVIEWED_SOURCE: 1c18c96654e94d22a7a95ddd068ca9a9da7d4819
+      LIMUSIC_REVIEWED_SOURCE: e0aba92552c8da987d4661a6147fdc6382d79927
     steps:
       - uses: actions/checkout@v4
         with:
