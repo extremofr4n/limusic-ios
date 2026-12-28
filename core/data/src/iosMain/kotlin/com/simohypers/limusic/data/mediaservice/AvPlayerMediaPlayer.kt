@@ -479,7 +479,9 @@ internal class AvPlayerMediaPlayer(
             load(index, 0L, true, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
             return
         }
-        if (_playWhenReady && !stopped && !endHandled && (playbackRequested || resolveJob?.isActive == true)) return
+        if (_playWhenReady && !stopped && !endHandled &&
+            (resolveJob?.isActive == true || playbackRequested && player.timeControlStatus != AVPlayerTimeControlStatusPaused)
+        ) return
         _playWhenReady = true
         stopped = false
         recoveryAttempts = 0
@@ -1012,6 +1014,10 @@ internal class AvPlayerMediaPlayer(
         pendingPositionMs = positionMs
         lastKnownPositionMs = positionMs
         resolveJob?.cancel()
+        // AVQueuePlayer can retain its previous rate across item replacement. Stop the old
+        // output before the new item is attached so its first samples cannot escape before
+        // effect configuration or an asynchronous seek has completed.
+        player.pause()
         detachItemObserver()
         IosEqualizer.detach(playerItem)
         playerItem = null
@@ -1675,6 +1681,7 @@ internal class AvPlayerMediaPlayer(
             // A short initial buffer avoids excessive startup wait without disabling rebuffering.
             preferredForwardBufferDuration = 1.0
         }
+        player.pause()
         IosEqualizer.detach(playerItem)
         playerItem = newItem
         player.replaceCurrentItemWithPlayerItem(newItem)
@@ -1741,7 +1748,7 @@ internal class AvPlayerMediaPlayer(
                     sessionPreparation.await()
                     sessionPrepared = true
                     logPlaybackStage("audio_session_ready", "wait_ms=${wait.elapsedNow().inWholeMilliseconds}")
-                    startOutput(preparedItem = preparedItem && startupSource == "preloaded")
+                    startOutput(preparedItem = startupSource == "preloaded")
                 }
             }
             return

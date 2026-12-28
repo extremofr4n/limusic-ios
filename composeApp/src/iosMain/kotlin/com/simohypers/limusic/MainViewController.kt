@@ -82,7 +82,8 @@ fun MainViewController(): UIViewController {
     bootstrapExternalPlayback()
     val failure = bootFailure
     return if (failure == null) {
-        ComposeUIViewController { BootContent() }
+        val systemLanguages = NSLocale.preferredLanguages.mapNotNull { it as? String }
+        ComposeUIViewController { BootContent(systemLanguages) }
     } else {
         errorViewController(failure)
     }
@@ -190,7 +191,7 @@ private fun recordSync(
     }
 }
 
-private suspend fun initializeLocale() {
+private suspend fun initializeLocale(systemLanguages: List<String>) {
     val dataStoreManager = KoinPlatform.getKoin().get<DataStoreManager>()
     val storedLanguage = dataStoreManager.getString(SELECTED_LANGUAGE).first()
     val resolvedLanguage =
@@ -199,9 +200,7 @@ private suspend fun initializeLocale() {
 
             storedLanguage.isNullOrBlank() -> {
                 val match =
-                    NSLocale.preferredLanguages
-                        .mapNotNull { it as? String }
-                        .firstNotNullOfOrNull { tag ->
+                    systemLanguages.firstNotNullOfOrNull { tag ->
                             val prefix = tag.substringBefore('-').substringBefore('_').lowercase()
                             SUPPORTED_LANGUAGE.codes.firstOrNull {
                                 it.substringBefore('-').lowercase() == prefix
@@ -238,8 +237,8 @@ private suspend fun initializeLocale() {
 }
 
 @Composable
-private fun BootContent() {
-    LaunchedEffect(Unit) { initializeLocale() }
+private fun BootContent(systemLanguages: List<String>) {
+    LaunchedEffect(Unit) { initializeLocale(systemLanguages) }
     LaunchedEffect(Unit) {
         AppVisible.state.collectLatest { active ->
             if (active) withFrameNanos { ForegroundTrace.record("first_interactive_frame") }
