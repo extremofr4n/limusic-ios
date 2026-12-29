@@ -1,0 +1,83 @@
+name: Publish tested v0.3.2 prerelease
+
+on:
+  push:
+    branches: [release/v0.3.2]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: publish-v0.3.2
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'extremofr4n/limusic-ios' && github.ref == 'refs/heads/release/v0.3.2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TAG: v0.3.2
+      SOURCE: edd8cedf76d384069536a8be7dece26269933d60
+      SHA: d6db88da856dcb609528b4157908885754f522d7b34a158711198ef095aa03e3
+      IPA: LiMusic-iOS-v0.3.2-build7.ipa
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download the verified device build
+        uses: actions/download-artifact@v4
+        with:
+          name: Limusic-iOS-v0.3.2-Intel-UNVERIFIED
+          run-id: 52410935900
+          repository: extremofr4n/limusic-ios
+          github-token: ${{ github.token }}
+          path: release-artifact
+
+      - name: Verify the exact IPA, versions and validation results
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh run view 52410935900 --repo "$GITHUB_REPOSITORY" --json conclusion,headSha --jq '.conclusion + " " + .headSha')" = "success $SOURCE"
+          cd release-artifact
+          test -f Limusic-iOS-v0.3.2-Intel-UNVERIFIED-edd8cedf76d3.ipa
+          sha256sum --check ipa-sha256.txt
+          mv Limusic-iOS-v0.3.2-Intel-UNVERIFIED-edd8cedf76d3.ipa "$IPA"
+          printf '%s  %s\n' "$SHA" "$IPA" > "$IPA.sha256"
+          sha256sum --check "$IPA.sha256"
+          for check in source="$SOURCE" portable_dsp=passed widget_foundation=passed device_package_integrity=passed intel_core_native_tests=passed independent_audio_preflight=passed; do
+            grep -Fxq "$check" UNVERIFIED.txt
+          done
+          python3 - <<'PY'
+          import os, plistlib, zipfile
+          with zipfile.ZipFile(os.environ['IPA']) as app:
+              assert app.testzip() is None
+              for location, identifier in [
+                  ('Payload/Limusic.app/Info.plist', 'com.simohypers.limusic'),
+                  ('Payload/Limusic.app/PlugIns/LimusicWidget.appex/Info.plist', 'com.simohypers.limusic.widget'),
+              ]:
+                  info = plistlib.loads(app.read(location))
+                  assert (info['CFBundleShortVersionString'], info['CFBundleVersion'], info['MinimumOSVersion'], info['CFBundleIdentifier']) == ('0.3.2', '7', '16.0', identifier)
+          PY
+
+      - name: Publish the prerelease with the IPA and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          if gh release view "$TAG" --repo "$repo" --json isDraft,isPrerelease,targetCommitish > "$RUNNER_TEMP/existing.json"; then
+            jq -e --arg source "$SOURCE" '.isDraft and .isPrerelease and .targetCommitish == $source' "$RUNNER_TEMP/existing.json" >/dev/null
+          else
+            gh release create "$TAG" --repo "$repo" --target "$SOURCE" --draft --prerelease \
+              --title 'LiMusic iOS v0.3.2 (build 7)' --notes-file docs/RELEASE-v0.3.2.md
+          fi
+          gh release upload "$TAG" --repo "$repo" --clobber "release-artifact/$IPA" "release-artifact/$IPA.sha256"
+          gh release view "$TAG" --repo "$repo" --json assets > "$RUNNER_TEMP/assets.json"
+          jq -e --arg ipa "$IPA" --arg checksum "$IPA.sha256" --argjson size "$(stat -c%s "release-artifact/$IPA")" \
+            'any(.assets[]; .name == $ipa and .size == $size) and any(.assets[]; .name == $checksum and .size > 0)' "$RUNNER_TEMP/assets.json" >/dev/null
+          gh release edit "$TAG" --repo "$repo" --draft=false --prerelease
+          gh release view "$TAG" --repo "$repo" --json tagName,isDraft,isPrerelease,url,assets
