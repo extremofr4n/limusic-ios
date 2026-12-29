@@ -967,8 +967,7 @@ internal fun ColumnScope.ImmersivePlaybackControls(
 /**
  * Progress bar + times + transport + volume + action row + output caption — the fixed block every
  * Immersive body (MAIN, LYRICS, QUEUE) renders at the bottom, identically. On Desktop only the
- * action row renders (no slider/transport/volume), matching the `Platform.Android` gate the other
- * two styles use.
+ * action row renders (no slider/transport/volume), matching the mobile gate the other styles use.
  *
  * [outputName] names the device the sound leaves by ("Simo's Phone", a Bluetooth headset, a
  * Cast receiver); the slot keeps its height while it is unknown, so nothing above it moves.
@@ -990,7 +989,7 @@ internal fun ImmersiveBottomCluster(
 ) {
     val localDensity = LocalDensity.current
     Column(modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = topPadding)) {
-        if (getPlatform() == Platform.Android) {
+        if (getPlatform() != Platform.Desktop) {
             // On a short window (#13) Queue keeps only the dock: with the transport as well its list
             // had no room at all. The cover's page, and its transport, is one tap away on the dock.
             if (!(state.isShort && viewState == ImmersiveView.QUEUE)) {

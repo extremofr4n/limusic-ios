@@ -45,7 +45,7 @@ import com.simohypers.limusic.domain.data.entities.YourYouTubePlaylistList
         AutoEqEntryEntity::class, AutoEqIndexMetaEntity::class, AutoEqCurveEntity::class,
         ArtistMotionEntity::class
     ],
-    version = 32,
+    version = 33,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 2, to = 3), AutoMigration(
@@ -111,6 +111,8 @@ import com.simohypers.limusic.domain.data.entities.YourYouTubePlaylistList
         AutoMigration(30, 31, spec = AutoMigration30_31::class),
         // 32 adds search_history.at, filled from the old order.
         AutoMigration(31, 32, spec = AutoMigration31_32::class),
+        // 33 folds synced plays stored once per device link into one row: LISTENS_RECEIVED_ONCE,
+        // a hand-written migration in applyLimusicMigrations. No schema change.
     ],
 )
 @TypeConverters(Converters::class)
@@ -139,6 +141,15 @@ abstract class MusicDatabase : RoomDatabase() {
 expect fun getDatabaseBuilder(converters: Converters): RoomDatabase.Builder<MusicDatabase>
 
 expect fun getDatabasePath(): String
+
+/** Migration 32 to 33: one received play per videoId and playedAt, the longest kept, whatever
+ * device id brought it. Desktop runs the same fold on open (`listen_received_once`). */
+internal const val LISTENS_RECEIVED_ONCE =
+    "DELETE FROM listens WHERE origin != '' AND id NOT IN (" +
+        "SELECT id FROM (SELECT id, row_number() OVER (" +
+        "PARTITION BY videoId, playedAt ORDER BY secs DESC, id DESC) AS n " +
+        "FROM listens WHERE origin != '') WHERE n = 1)"
+
 /** Room's generated constructor, the KMP replacement for reflective instantiation. */
 @Suppress("KotlinNoActualForExpect")
 expect object MusicDatabaseConstructor : RoomDatabaseConstructor<MusicDatabase> {

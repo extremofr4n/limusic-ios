@@ -1,7 +1,7 @@
 package com.simohypers.limusic.media3
 
-import com.simohypers.limusic.media3.service.download.totalFromContentRange
-import com.simohypers.limusic.media3.service.download.withoutRangeParam
+import com.simohypers.limusic.common.totalFromContentRange
+import com.simohypers.limusic.common.withoutRangeParam
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

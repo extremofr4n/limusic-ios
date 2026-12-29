@@ -159,6 +159,7 @@ import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import limusic.composeapp.generated.resources.Res
 import limusic.composeapp.generated.resources.cancel
+import limusic.composeapp.generated.resources.playlist_is_empty
 import limusic.composeapp.generated.resources.custom_order
 import limusic.composeapp.generated.resources.reload
 import limusic.composeapp.generated.resources.search
@@ -228,6 +229,8 @@ fun LocalPlaylistScreen(
 
     val selection = rememberTrackSelection()
     val tracks by viewModel.tracks.collectAsStateWithLifecycle()
+    val blockedTrackCount by viewModel.blockedTrackCount.collectAsStateWithLifecycle()
+    val trackCount = (uiState.trackCount - blockedTrackCount).coerceAtLeast(0)
     var shouldShowSuggestButton by rememberSaveable { mutableStateOf(false) }
 
     val playingTrack by sharedViewModel.nowPlayingState
@@ -553,7 +556,7 @@ fun LocalPlaylistScreen(
                     CollectionAuthorLine(
                         name = stringResource(Res.string.your_playlist),
                         thumbnail = null,
-                        meta = listOf(pluralStringResource(Res.plurals.liked_songs_count, uiState.trackCount, uiState.trackCount)),
+                        meta = listOf(pluralStringResource(Res.plurals.liked_songs_count, trackCount, trackCount)),
                         onClick = null,
                     )
                 }
@@ -708,6 +711,20 @@ fun LocalPlaylistScreen(
             } else {
                 Column(modifier = Modifier.animateItem()) {
                     content(Modifier)
+                }
+            }
+        }
+        if (tracks != null && tracks!!.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(Res.string.playlist_is_empty),
+                        style = typo().bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }

@@ -290,21 +290,23 @@ fun LyricsView(
     // The lyrics clock: the player less both offsets.
     fun lyricsMs(): Long = current.current - globalLyricsOffsetMs - songLyricsOffsetMs
 
-    val currentLineIndex by remember(timedLineIndexes, songLyricsOffsetMs) {
+    // Line cues and the scrolling page follow the same frame clock as the word sweep: the 50 ms
+    // position reports only anchor it, so a line starts on its cue instead of on the next report.
+    val playhead = rememberSweepPlayhead({ lyricsMs() }, running = playing && synced && !plain)
+    val currentLineIndex by remember(timedLineIndexes, songLyricsOffsetMs, playhead) {
         derivedStateOf {
-            val now = lyricsMs()
+            val now = playhead.value
             if (now <= 0L) -1 else timedLineIndexes.activeIndexAt(now)
         }
     }
     // The page moves to a line before it is sung, so the line lands as the singer reaches it rather
     // than sliding in under the first word. Its highlight still waits for its cue.
-    val scrollLineIndex by remember(timedLineIndexes, songLyricsOffsetMs) {
+    val scrollLineIndex by remember(timedLineIndexes, songLyricsOffsetMs, playhead) {
         derivedStateOf {
-            val now = lyricsMs() + SCROLL_LEAD_MS
+            val now = playhead.value + SCROLL_LEAD_MS
             if (now <= 0L) -1 else timedLineIndexes.activeIndexAt(now)
         }
     }
-    val playhead = rememberSweepPlayhead({ lyricsMs() }, running = playing && syncType == "RICH_SYNCED")
     val levels = remember(ink) { LyricLevels(ink) }
 
     val syncedTranslatedWordsByLineIndex =

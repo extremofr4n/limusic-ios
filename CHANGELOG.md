@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2 development candidate
+
+- Integrate the upstream VISIONOS 1.02 fallback, long-stream ranges and fMP4 HLS, French locale, artist blocking, and stability fixes while retaining the fork's native integrations.
+- Reuse prepared items during manual track selection, avoid starting an item before the intended position is established, and resume stall recovery at the last heard position.
+- Preserve the existing iOS 16 deployment target, bundle identifiers and companion app group. Physical acceptance is pending.
+
 ## 0.3.1 hotfix candidate
 
 - Keep cached iOS artwork visible while refreshing. Decouple artwork lookup and streaming selection from download integrity recovery.

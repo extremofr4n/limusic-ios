@@ -1164,13 +1164,32 @@ interface DatabaseDao {
         saveListen(videoId, playedAt, secs, origin = "")
     }
 
-    /** Plays from a linked device, in one transaction: a page is up to a few hundred. */
+    @Query(
+        "UPDATE listens SET secs = max(secs, :secs) WHERE origin != '' AND videoId = :videoId AND playedAt = :playedAt",
+    )
+    suspend fun updateReceivedListen(
+        videoId: String,
+        playedAt: Long,
+        secs: Long,
+    ): Int
+
+    /**
+     * Plays from a linked device, in one transaction: a page is up to a few hundred. Linking again
+     * gives the device a new id and it resends its whole history, so a play already received under
+     * any id keeps its one row and its longest time. Own plays stay apart: the same song can start
+     * in the same second on two devices.
+     */
     @Transaction
     suspend fun saveListens(
         origin: String,
         plays: List<ListenEntity>,
     ) {
-        plays.forEach { saveListen(it.videoId, it.playedAt, it.secs, origin) }
+        if (origin.isEmpty()) return // '' is this phone's own plays.
+        plays.forEach {
+            if (updateReceivedListen(it.videoId, it.playedAt, it.secs) == 0) {
+                saveListen(it.videoId, it.playedAt, it.secs, origin)
+            }
+        }
     }
 
     /** This phone's own plays from [since] on, oldest first, with what their song rows know. */

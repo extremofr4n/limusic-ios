@@ -34,6 +34,7 @@ import com.simohypers.limusic.kotlinytmusicscraper.isRateLimit
 import com.simohypers.limusic.kotlinytmusicscraper.YouTube
 import com.simohypers.limusic.kotlinytmusicscraper.models.response.PlayerResponse
 import com.simohypers.limusic.logger.Logger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.Flow
@@ -101,8 +102,8 @@ internal class StreamRepositoryImpl(
                     STREAM_QUALITY.itagOf(cellular ?: dataStoreManager.quality.first())
                 }
             val videoItag =
-                if (offlineAudio) {
-                    // This path selects only an AAC rendition. Avoid reading video settings.
+                if (offlineAudio || !playsWebmOpus && !isVideo && !muxed) {
+                    // iOS audio selects an AAC rendition. Avoid reading unused video settings.
                     ITAG.VIDEO_360P
                 } else if (!muxed) {
                     VIDEO_QUALITY.itags.getOrNull(
@@ -308,9 +309,12 @@ internal class StreamRepositoryImpl(
                     emit(resolvedUrl?.let { url ->
                         Resolution(url, playback = IosPlaybackSource(
                             url, aacEnd, format?.itag ?: 0, expiresAt, loudnessDb, extractorMs, catalogSeconds,
+                            contentLength = format?.contentLength, mimeType = format?.mimeType,
                         ))
                     })
                 }.onFailure {
+                    // A skip cancelled the resolution: not an error, and nothing more to emit.
+                    if (it is CancellationException) return@onFailure
                     // Nothing came back (DNS, a dead socket, a timeout): the network's fault, not the song's.
                     if (it is IOException) UnreachableStreams.mark(videoId) else UnreachableStreams.clear(videoId)
                     if (it is PlayerRefusedException) {

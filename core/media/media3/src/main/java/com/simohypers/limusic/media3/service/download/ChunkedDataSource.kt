@@ -6,6 +6,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
+import com.simohypers.limusic.common.totalFromContentRange
+import com.simohypers.limusic.common.withoutRangeParam
 import java.io.IOException
 import kotlin.math.min
 
@@ -101,12 +103,3 @@ internal class ChunkedDataSource(
         const val CHUNK = 4L * 1024 * 1024
     }
 }
-
-private val RANGE_PARAM = Regex("([?&])range=\\d+-\\d*(&?)")
-
-/** The URL without its `range=a-b` query parameter, left otherwise byte for byte as it was (the signature is in there). */
-internal fun withoutRangeParam(url: String): String =
-    RANGE_PARAM.replace(url) { m -> if (m.groupValues[2].isNotEmpty()) m.groupValues[1] else "" }
-
-/** The total in `bytes 0-4194303/7654321`, or null when absent or `*`. */
-internal fun totalFromContentRange(value: String?): Long? = value?.substringAfterLast('/', "")?.toLongOrNull()

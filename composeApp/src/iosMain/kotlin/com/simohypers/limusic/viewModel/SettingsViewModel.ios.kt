@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import platform.Foundation.NSBundle
+import platform.Foundation.NSUserDefaults
 
 /** Storage statistics need Android's StorageStatsManager; iOS reports nothing here yet. */
 actual suspend fun calculateDataFraction(cacheRepository: CacheRepository): SettingsStorageSectionFraction? = null
@@ -60,7 +61,8 @@ actual fun getPackageName(): String = NSBundle.mainBundle.bundleIdentifier ?: "c
 
 actual fun getFileDir(): String = documentsDirectory()
 
-/** iOS picks an app's language in Settings, per app; the app cannot switch it at runtime. */
+/** Compose resources follow AppleLanguages, so apply the chosen tag there as well. */
 actual fun changeLanguageNative(code: String) {
-    Logger.d("Language", "iOS uses the system per-app language setting, not $code")
+    NSUserDefaults.standardUserDefaults.setObject(arrayListOf(code), "AppleLanguages")
+    Logger.d("Language", "iOS app language set to $code")
 }

@@ -7,16 +7,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.abs
 
 class LoudnessAudioProcessorTest {
-    private fun run(
-        gain: Float,
-        samples: ShortArray,
-    ): ShortArray {
-        val processor = LoudnessAudioProcessor { gain }
-        processor.configure(AudioProcessor.AudioFormat(44_100, 2, C.ENCODING_PCM_16BIT))
-        processor.flush()
+    private var song: String? = "a"
+    private var gain = 1f
+
+    // Mono at 1 kHz: the 50 ms ramp is 50 frames.
+    private val processor =
+        LoudnessAudioProcessor({ song }) { gain }.apply {
+            configure(AudioProcessor.AudioFormat(1_000, 1, C.ENCODING_PCM_16BIT))
+            flush()
+        }
+
+    private fun play(samples: ShortArray): ShortArray {
         val input = ByteBuffer.allocateDirect(samples.size * 2).order(ByteOrder.nativeOrder())
         samples.forEach { input.putShort(it) }
         input.flip()
@@ -25,32 +28,68 @@ class LoudnessAudioProcessorTest {
         return ShortArray(output.remaining() / 2) { output.short }
     }
 
+    private fun play(
+        value: Short,
+        frames: Int,
+    ) = play(ShortArray(frames) { value })
+
     @Test
-    fun gainFollowsLoudnessAndCapsTheLift() {
+    fun gainBringsLoudSongsDownToTheTargetAndNeverLifts() {
         assertEquals(1f, loudnessGain(null), 0f)
         assertEquals(1f, loudnessGain(25f), 0f)
-        assertEquals(0.5012f, loudnessGain(6f), 0.001f)
-        assertEquals(1.4125f, loudnessGain(-3f), 0.001f)
-        assertEquals(1.9953f, loudnessGain(-12f), 0.001f)
+        // loudnessDb 0 is a -7 LUFS master: 7 dB down to -14 LUFS.
+        assertEquals(0.4467f, loudnessGain(0f), 0.001f)
+        assertEquals(0.2239f, loudnessGain(6f), 0.001f)
+        // Already at the target, or quieter: left alone.
+        assertEquals(1f, loudnessGain(-7f), 0f)
+        assertEquals(1f, loudnessGain(-12f), 0f)
     }
 
     @Test
     fun turnsDownAndPassesThrough() {
-        assertEquals(listOf<Short>(5000, -5000), run(0.5f, shortArrayOf(10000, -10000)).toList())
-        assertEquals(listOf<Short>(12345, -321), run(1f, shortArrayOf(12345, -321)).toList())
+        gain = 0.5f
+        assertEquals(listOf<Short>(5000, -5000), play(shortArrayOf(10000, -10000)).toList())
+        processor.flush()
+        gain = 1f
+        assertEquals(listOf<Short>(12345, -321), play(shortArrayOf(12345, -321)).toList())
     }
 
     @Test
-    fun liftNeverClipsAndLeavesQuietSamplesAlone() {
-        assertEquals(listOf<Short>(2000, -2000), run(2f, shortArrayOf(1000, -1000)).toList())
-        val loud = ShortArray(4_000) { (if (it % 2 == 0) 30_000 else -30_000).toShort() }
-        val out = run(2f, loud)
-        assertTrue(out.all { abs(it.toInt()) <= Short.MAX_VALUE })
-        // Held near full scale rather than clipped flat at 60000 or squashed far below it.
-        assertTrue(out.all { abs(it.toInt()) > 32_000 })
-        // Both channels of a frame take the reduction its loudest one needs.
-        val (left, right) = run(2f, shortArrayOf(10000, 30000))
-        assertEquals(10922f, left.toFloat(), 2f)
-        assertEquals(32767f, right.toFloat(), 2f)
+    fun aGainAboveOneIsIgnored() {
+        gain = 2f
+        assertEquals(listOf<Short>(30000, -30000), play(shortArrayOf(30000, -30000)).toList())
+    }
+
+    @Test
+    fun theFirstBufferTakesItsGainAtOnce() {
+        gain = 0.5f
+        assertTrue(play(10000, 10).all { it == 5000.toShort() })
+    }
+
+    @Test
+    fun aChangeWithinASongIsRamped() {
+        play(10000, 10)
+        gain = 0.5f
+        val out = play(10000, 100)
+        // Steps down evenly over 50 frames, then holds.
+        assertTrue(out.take(50).zipWithNext().all { (a, b) -> b < a })
+        assertTrue(out[0] > 9800)
+        assertTrue(out.drop(49).all { it == 5000.toShort() })
+    }
+
+    @Test
+    fun aNewSongTakesItsGainAtOnce() {
+        play(10000, 10)
+        song = "b"
+        gain = 0.5f
+        assertTrue(play(10000, 10).all { it == 5000.toShort() })
+    }
+
+    @Test
+    fun aFlushTakesTheGainAtOnce() {
+        play(10000, 10)
+        gain = 0.5f
+        processor.flush()
+        assertTrue(play(10000, 10).all { it == 5000.toShort() })
     }
 }

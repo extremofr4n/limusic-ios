@@ -197,6 +197,10 @@ import com.simohypers.limusic.domain.mediaservice.queue.SHUFFLE_WHOLE_QUEUE_KEY
 import com.simohypers.limusic.domain.mediaservice.queue.STICKY_SHUFFLE_KEY
 import org.koin.compose.viewmodel.koinViewModel
 import limusic.composeapp.generated.resources.Res
+import limusic.composeapp.generated.resources.blocked_artists
+import limusic.composeapp.generated.resources.blocked_artists_empty
+import limusic.composeapp.generated.resources.blocked_artists_hint
+import limusic.composeapp.generated.resources.unblock
 import limusic.composeapp.generated.resources.about
 import limusic.composeapp.generated.resources.animated_artwork_info
 import limusic.composeapp.generated.resources.app_log
@@ -426,10 +430,10 @@ enum class SettingsSection(
 
 /**
  * The one-line summary under a section's name. Playback and Data list what the page really holds
- * on this build, from [PlatformCapabilities]: the stored hints name the equalizer, crossfade,
- * downloads and backup, which the iOS port hides, and a description that advertises rows the page
- * does not have is worse than a shorter one. Each word comes from the strings table, so the
- * summary follows the language and the capability flags together.
+ * on this build, from [PlatformCapabilities]: the stored hints name features a platform hides, and
+ * a description that advertises rows the page does not have is worse than a shorter one. Each word
+ * comes from the strings table, so the summary follows the language and the capability flags
+ * together.
  */
 @Composable
 private fun SettingsSection.hintText(): String =
@@ -1193,6 +1197,34 @@ fun SettingScreen(
                                 switch = (radioAudioOnly to { viewModel.setRadioAudioOnly(it) }),
                             )
                         }
+                        // Desktop's Blocked artists, beside Videos. A row unblocks on tap.
+                        val blocked by viewModel.blockedArtists.collectAsStateWithLifecycle()
+                        SettingGroup(title = null) {
+                            SettingItem(
+                                title = stringResource(Res.string.blocked_artists),
+                                subtitle = stringResource(Res.string.blocked_artists_hint),
+                                smallSubtitle = true,
+                                otherView =
+                                    if (blocked.isEmpty()) {
+                                        {
+                                            Text(
+                                                stringResource(Res.string.blocked_artists_empty),
+                                                style = typo().bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                            )
+                            blocked.forEach { artist ->
+                                SettingItem(
+                                    title = artist.name,
+                                    value = stringResource(Res.string.unblock),
+                                    onClick = { viewModel.unblockArtist(artist) },
+                                )
+                            }
+                        }
                         if (getPlatform() == Platform.Android) {
                             SettingGroup(title = stringResource(Res.string.audio)) {
                                 SettingItem(
@@ -1260,6 +1292,17 @@ fun SettingScreen(
                             }
                         }
                         SettingGroup(title = null) {
+                            // Volume normalization rides the same per-track DSP as the equalizer:
+                            // an AudioProcessor in the Media3 sink on Android (its row stays in the
+                            // Audio group above), a gain in the MTAudioProcessingTap on each
+                            // AVPlayer item on iOS.
+                            if (getPlatform() != Platform.Android && PlatformCapabilities.volumeNormalization) {
+                                SettingItem(
+                                    title = stringResource(Res.string.normalize_volume),
+                                    subtitle = stringResource(Res.string.balance_media_loudness),
+                                    switch = (normalizeVolume to { viewModel.setNormalizeVolume(it) }),
+                                )
+                            }
                             // Under Playback rather than Audio because that whole group sits inside an
                             // Android-only branch — "Open system equalizer" is an Android feature — and this
                             // one is on the platforms whose player has an audio graph: mpv's `af` chain on

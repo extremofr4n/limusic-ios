@@ -13,7 +13,10 @@ import com.simohypers.limusic.domain.repository.ArtistRepository
 import com.simohypers.limusic.domain.repository.CacheRepository
 import com.simohypers.limusic.domain.repository.CommonRepository
 import com.simohypers.limusic.domain.repository.SongRepository
+import com.simohypers.limusic.domain.utils.BlockList
 import com.simohypers.limusic.domain.utils.PlaylistSort
+import com.simohypers.limusic.domain.utils.blockedArtists
+import com.simohypers.limusic.domain.utils.withoutBlocked
 import com.simohypers.limusic.domain.utils.toArrayListTrack
 import com.simohypers.limusic.domain.utils.toTrack
 import com.simohypers.limusic.ui.screen.library.LibraryDynamicPlaylistType
@@ -76,29 +79,34 @@ class LibraryDynamicPlaylistViewModel(
         viewModelScope.launch { dataStoreManager.putString(DOWNLOAD_SORT_KEY, sort.stored()) }
     }
 
+    private val blocked: Flow<BlockList> =
+        dataStoreManager.blockedArtists().map(::BlockList).distinctUntilChanged()
+
     /** Null until the first read lands, so the page can tell "loading" from "empty". */
     val songs: StateFlow<List<SongEntity>?> =
         type
             .filterNotNull()
             .flatMapLatest { t ->
-                when (t) {
-                    LibraryDynamicPlaylistType.Favorite ->
-                        reread(overview.map { it.favorite }) { songRepository.getLikedSongs() }.map { it.newestLikedFirst() }
-                    LibraryDynamicPlaylistType.Downloaded ->
-                        combine(
-                            reread(songRepository.downloadedVideoIds()) { songRepository.getDownloadedSongs() },
-                            downloadSort,
-                            DownloadTwins.map,
-                        ) { list, sort, twins ->
-                            // A twin plays another release's copy, which is listed already.
-                            list.orEmpty().filterNot { it.videoId in twins }.sortedByDescending { it.downloadedAt ?: REMOVED_SONG_DATE_TIME }.sortedBy(sort)
-                        }
-                    LibraryDynamicPlaylistType.MostPlayed ->
-                        songRepository.getMostPlayedSongs().map { list -> list.sortedByDescending { it.totalPlayTime } }
-                    is LibraryDynamicPlaylistType.ArtistLiked ->
-                        songRepository.getLikedSongsByArtist(t.channelId).map { it.newestLikedFirst() }
-                    LibraryDynamicPlaylistType.Followed -> flowOf(emptyList())
-                }
+                val rows: Flow<List<SongEntity>> =
+                    when (t) {
+                        LibraryDynamicPlaylistType.Favorite ->
+                            reread(overview.map { it.favorite }) { songRepository.getLikedSongs() }.map { it.newestLikedFirst() }
+                        LibraryDynamicPlaylistType.Downloaded ->
+                            combine(
+                                reread(songRepository.downloadedVideoIds()) { songRepository.getDownloadedSongs() },
+                                downloadSort,
+                                DownloadTwins.map,
+                            ) { list, sort, twins ->
+                                // A twin plays another release's copy, which is listed already.
+                                list.orEmpty().filterNot { it.videoId in twins }.sortedByDescending { it.downloadedAt ?: REMOVED_SONG_DATE_TIME }.sortedBy(sort)
+                            }
+                        LibraryDynamicPlaylistType.MostPlayed ->
+                            songRepository.getMostPlayedSongs().map { list -> list.sortedByDescending { it.totalPlayTime } }
+                        is LibraryDynamicPlaylistType.ArtistLiked ->
+                            songRepository.getLikedSongsByArtist(t.channelId).map { it.newestLikedFirst() }
+                        LibraryDynamicPlaylistType.Followed -> flowOf(emptyList())
+                    }
+                combine(rows, blocked) { list, blocks -> list.withoutBlocked(blocks) }
             }.flowOn(Dispatchers.Default)
             // Room re-emits on any change to the song table (download progress every 500 ms); an
             // equal list is no news.

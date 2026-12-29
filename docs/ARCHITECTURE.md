@@ -70,7 +70,10 @@ Logs live in the app's Documents folder (`Limusic/logs`): `app.log` is the clean
    loading and keeps a format row cached until it goes stale.
 3. **Play.** `AvPlayerMediaPlayer` wraps `AVPlayer` + `AVAudioSession`, exposes position, duration,
    buffered position and play/pause/seek, and reports through the shared `MediaPlayer` contract.
-   It pre-resolves the next two queue entries so a skip does not wait on the network.
+   It pre-resolves the next two queue entries so a skip does not wait on the network. When
+   crossfade is on and eligible it also preloads the next track on a paused second deck, prepares
+   both decks for a linear overlap, then promotes the incoming item and releases the outgoing
+   deck. Each item retains its own EQ and offline lease; loudness and master gain follow the decks.
 4. **Recover.** AVPlayer sometimes stops with the item still `READY` and the clock frozen, or gives
    up with `AVPlayerItemFailedToPlayToEndTime`. After six stalled seconds, or on that
    notification, the player invalidates the format row, resolves a fresh URL and resumes at the
@@ -83,8 +86,9 @@ Logs live in the app's Documents folder (`Limusic/logs`): `app.log` is the clean
 ## Capabilities
 
 `PlatformCapabilities` is an `expect object` of booleans (`downloads`, `equalizer`, `crossfade`,
-`volumeNormalization`, `storageStats`, `backupRestore`, `systemEqualizer`). Android returns true,
-iOS false. The UI reads it to hide settings rows, buttons and whole sections, and the Settings
+`volumeNormalization`, `storageStats`, `backupRestore`, `systemEqualizer`). Android returns true;
+iOS returns true for downloads, equalizer, crossfade, volume normalization and storage stats. The
+full backup archive and system equalizer remain Android-only. The UI reads it to hide settings rows, buttons and whole sections, and the Settings
 section summaries are built from it (`SettingsSection.hintText()`), so iOS never advertises a
 feature it cannot run. Add a flag when you add an Android-only feature, and make the iOS `actual`
 refuse cleanly.

@@ -117,6 +117,14 @@ internal fun RoomDatabase.Builder<MusicDatabase>.applyLimusicMigrations(
                     connection.execSQL("ALTER TABLE song ADD COLUMN canvasUrl TEXT")
                 }
             },
+            // A relinked device resent its whole history under its new id, so each relink stored
+            // another copy of every synced play. Keep one per song and start time, the longest.
+            // Own plays (origin '') are left alone.
+            object : Migration(32, 33) {
+                override fun migrate(connection: SQLiteConnection) {
+                    connection.execSQL(LISTENS_RECEIVED_ONCE)
+                }
+            },
         ).addCallback(
             object : RoomDatabase.Callback() {
                 override fun onOpen(connection: SQLiteConnection) {

@@ -12,7 +12,7 @@ enum NativeAudioDiagnostics {
     static func processedFrames(_ item: AVPlayerItem) -> UInt64 { LiAudioEqualizer.processedFrames(for: item) }
     static func configure(_ item: AVPlayerItem, bands: String, preamp: Double,
                           callback: @escaping (String?) -> Void) {
-        LiAudioEqualizer.apply(to: item, bands: bands, preamp: preamp, callback: callback)
+        LiAudioEqualizer.apply(to: item, bands: bands, preamp: preamp, loudnessGain: 1.0, callback: callback)
     }
     static func detach(_ item: AVPlayerItem) { LiAudioEqualizer.detach(item) }
     static func render(_ input: [Float], rate: Double, bands: [Double], preamp: Double) -> [Float]? {

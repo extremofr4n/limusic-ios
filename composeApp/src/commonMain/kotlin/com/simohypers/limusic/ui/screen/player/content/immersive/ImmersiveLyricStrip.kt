@@ -129,7 +129,7 @@ private fun LyricSlot(
     val playhead =
         rememberSweepPlayhead(
             rawMs = { state.timelineState.current - state.lyricsOffsetMs },
-            running = richSynced && playing,
+            running = synced && playing,
         )
     val lines = if (synced) lyrics?.lines.orEmpty() else emptyList()
     val timing = remember(lines) { SlotTiming(lines) }

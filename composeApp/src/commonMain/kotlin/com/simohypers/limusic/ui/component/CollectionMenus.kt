@@ -356,6 +356,7 @@ fun ArtistMenu(
         onStartRadio = state.data.radioParam?.takeIf { loaded }?.let { { viewModel.onRadioClick(it) } },
         onFollow = { viewModel.updateFollowed(if (followed) 0 else 1, channelId) }.takeIf { loaded },
         shareLink = "https://music.youtube.com/channel/$channelId",
+        onBlock = state.data.title?.takeIf { loaded && it.isNotBlank() }?.let { name -> { viewModel.blockArtist(channelId, name) } },
     )
 }
 

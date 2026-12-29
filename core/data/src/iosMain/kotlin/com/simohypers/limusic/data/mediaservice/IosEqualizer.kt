@@ -21,6 +21,7 @@ interface IosEqualizerRenderer {
         item: AVPlayerItem,
         bandsCsv: String,
         preampDb: Double,
+        loudnessGain: Double,
         result: (String?) -> Unit,
     )
 
@@ -46,6 +47,7 @@ object IosEqualizer {
     private var renderer: IosEqualizerRenderer? = null
     private var bandsCsv: String = ""
     private var hasGain = false
+    internal val hasActiveCurve: Boolean get() = hasGain
     private var preampDb: Double = 0.0
 
     /** Called once by the Swift host; the player is created afterwards, so this is never racy. */
@@ -74,7 +76,7 @@ object IosEqualizer {
             result(if (hasGain) "Native equalizer renderer is unavailable." else null)
             return
         }
-        renderer.apply(item, bandsCsv, preampDb) { error ->
+        renderer.apply(item, bandsCsv, preampDb, 1.0) { error ->
             if (error == null) Logger.d(TAG, "equalizer attached") else Logger.w(TAG, error)
             result(error)
         }

@@ -58,7 +58,7 @@ python3 "$pipeline_dir/verify_integrated.py" device "$app"
 
 package="$output_dir/package"
 mkdir -p "$package/Payload" "$package/publish"
-ipa="Limusic-iOS-v0.3.1-Intel-UNVERIFIED-${source_sha:0:12}.ipa"
+ipa="Limusic-iOS-v0.3.2-Intel-UNVERIFIED-${source_sha:0:12}.ipa"
 run_logged 90 "$output_dir/package-copy.log" ditto "$app" "$package/Payload/Limusic.app"
 python3 "$pipeline_dir/verify_integrated.py" device "$package/Payload/Limusic.app"
 (cd "$package" && run_logged 120 "$output_dir/package-zip.log" zip -qry "publish/$ipa" Payload)

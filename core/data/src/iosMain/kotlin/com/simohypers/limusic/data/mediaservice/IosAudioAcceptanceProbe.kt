@@ -53,6 +53,7 @@ class IosAudioAcceptanceProbe(crossfade: Boolean, nativeQueue: Boolean) {
     fun pause() = backend.pause()
     fun play() = backend.play()
     fun next() = backend.seekToNext()
+    fun selectSecond() = backend.setQueue(backend.getCurrentMediaTimeLine(), 1, 0, true, true)
     fun replaceUpcoming(url: String) = backend.replaceMediaItem(
         1, GenericMediaItem("native_fixture_second", url, GenericMediaMetadata.EMPTY),
     )

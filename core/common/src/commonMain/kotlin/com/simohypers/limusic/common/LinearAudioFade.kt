@@ -19,7 +19,7 @@ fun boundedAudioFadeMs(requested: Int, outgoingMs: Long, incomingMs: Long): Long
 /** YouTube supplies loudness relative to its reference. Attenuation preserves headroom. */
 fun playbackLoudnessGain(relativeLoudnessDb: Float?, targetOffsetDb: Int): Float {
     if (relativeLoudnessDb == null || relativeLoudnessDb !in -20f..20f) return 1f
-    val changeDb = (targetOffsetDb.coerceIn(-12, 0) - relativeLoudnessDb).coerceIn(-24f, 0f)
+    val changeDb = (LOUDNESS_TARGET_LUFS + targetOffsetDb.coerceIn(-12, 0) - (relativeLoudnessDb + YOUTUBE_LOUDNESS_REFERENCE_LUFS)).coerceIn(-24f, 0f)
     return 10f.pow(changeDb / 20f)
 }
 

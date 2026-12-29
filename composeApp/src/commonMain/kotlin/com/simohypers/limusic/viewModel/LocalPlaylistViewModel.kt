@@ -19,11 +19,14 @@ import com.simohypers.limusic.domain.mediaservice.handler.QueueData
 import com.simohypers.limusic.domain.repository.LocalPlaylistRepository
 import com.simohypers.limusic.domain.repository.SongRepository
 import com.simohypers.limusic.domain.repository.collectionDownload
+import com.simohypers.limusic.domain.utils.BlockList
+import com.simohypers.limusic.domain.utils.blockedArtists
 import com.simohypers.limusic.domain.utils.collectLatestResource
 import com.simohypers.limusic.domain.utils.collectResource
 import com.simohypers.limusic.domain.utils.toArrayListTrack
 import com.simohypers.limusic.domain.utils.toSongEntity
 import com.simohypers.limusic.domain.utils.toTrack
+import com.simohypers.limusic.domain.utils.withoutBlocked
 import com.simohypers.limusic.logger.LogLevel
 import com.simohypers.limusic.logger.Logger
 import com.simohypers.limusic.viewModel.base.BaseViewModel
@@ -31,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.flowOf
@@ -42,7 +46,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.lastOrNull
 import kotlinx.coroutines.flow.map
@@ -86,17 +92,39 @@ class LocalPlaylistViewModel(
     private val _uiState: MutableStateFlow<LocalPlaylistState> = MutableStateFlow(LocalPlaylistState.initial())
     val uiState: StateFlow<LocalPlaylistState> get() = _uiState
 
-    // Downloaded = asked for; how many of its songs have landed is the progress.
+    // Blocked artists are hidden from the list and its actions; the stored rows stay raw so
+    // unblocking brings them back.
+    private val blockedFlow: Flow<BlockList> =
+        dataStoreManager.blockedArtists().map(::BlockList).distinctUntilChanged()
+    private val blocked: StateFlow<BlockList> =
+        blockedFlow.stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            BlockList(emptyList()),
+        )
+
+    // Downloaded = asked for; how many of its visible songs have landed is the progress.
     @OptIn(ExperimentalCoroutinesApi::class)
     val download =
-        _uiState
-            .map { it.id to (it.downloadState == STATE_DOWNLOADED) }
-            .distinctUntilChanged()
-            .flatMapLatest { (id, kept) ->
-                if (kept) {
-                    localPlaylistRepository.listTrackFlow(id).flatMapLatest { ids -> songRepository.collectionDownload(true, ids, downloadUtils.queue.map { it.trackProgress }.distinctUntilChanged()) }
-                } else {
+        combine(
+            _uiState.map { it.id to (it.downloadState == STATE_DOWNLOADED) }.distinctUntilChanged(),
+            blocked,
+        ) { source, blocks -> source to blocks }
+            .flatMapLatest { (source, blocks) ->
+                val (id, kept) = source
+                if (!kept) {
                     flowOf(CollectionDownload())
+                } else {
+                    localPlaylistRepository.listTrackFlow(id).flatMapLatest { ids ->
+                        if (blocks.isEmpty()) {
+                            songRepository.collectionDownload(true, ids, downloadUtils.queue.map { it.trackProgress }.distinctUntilChanged())
+                        } else {
+                            flow {
+                                val songs = songRepository.getSongsByListVideoId(ids).first()
+                                emitAll(songRepository.collectionDownload(true, songs.withoutBlocked(blocks).map { it.videoId }, downloadUtils.queue.map { it.trackProgress }.distinctUntilChanged()))
+                            }
+                        }
+                    }
                 }
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(1000), CollectionDownload())
 
@@ -110,6 +138,14 @@ class LocalPlaylistViewModel(
         viewModelScope.launch { dataStoreManager.putString(sortKey(id), sort.stored()) }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val rawTracks: StateFlow<List<Pair<SongEntity, PairSongLocalPlaylist>>?> =
+        _uiState
+            .map { it.id }
+            .distinctUntilChanged()
+            .flatMapLatest { id -> if (id == 0L) flowOf(null) else localPlaylistRepository.playlistTracks(id) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     /**
      * The whole playlist in the picked sort, read again on every add, removal or move. Null until
      * the first read lands. Only the page collects it, so a Home shortcut's menu reads nothing.
@@ -117,14 +153,23 @@ class LocalPlaylistViewModel(
     @OptIn(ExperimentalCoroutinesApi::class)
     val tracks: StateFlow<List<Pair<SongEntity, PairSongLocalPlaylist>>?> =
         combine(
-            _uiState
-                .map { it.id }
-                .distinctUntilChanged()
-                .flatMapLatest { id -> if (id == 0L) flowOf(null) else localPlaylistRepository.playlistTracks(id) },
+            rawTracks,
             _uiState.map { it.sort }.distinctUntilChanged(),
-        ) { rows, sort -> rows?.let { sortPhonePlaylist(it, sort) } }
+            blocked,
+        ) { rows, sort, blocks ->
+            rows?.let {
+                val visible = if (blocks.isEmpty()) it else it.filterNot { row -> blocks.blocks(row.first) }
+                sortPhonePlaylist(visible, sort)
+            }
+        }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** Rows currently hidden by the block list, off the header's total. */
+    val blockedTrackCount: StateFlow<Int> =
+        combine(rawTracks, blocked) { rows, blocks ->
+            if (rows == null || blocks.isEmpty()) 0 else rows.count { blocks.blocks(it.first) }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     private var newUpdateJob: Job? = null
 
@@ -142,7 +187,11 @@ class LocalPlaylistViewModel(
                                 .listTrackFlow(id)
                                 .distinctUntilChanged()
                                 .drop(1)
-                                .collectLatest { downloadUtils.downloadTracks(localPlaylistRepository.getFullPlaylistTracks(id)) }
+                                .collectLatest {
+                                    downloadUtils.downloadTracks(
+                                        localPlaylistRepository.getFullPlaylistTracks(id).withoutBlocked(blocked.value),
+                                    )
+                                }
                         }
                 }
             val resetSuggestions =
@@ -187,6 +236,9 @@ class LocalPlaylistViewModel(
                 } else {
                     localPlaylistRepository.searchTracks(uiState.value.id, query)
                 }
+            }
+            .combine(blocked) { rows, blocks ->
+                if (blocks.isEmpty()) rows else rows.filterNot { blocks.blocks(it.first) }
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     fun getSuggestions(playlistId: Long) {
         loading.value = true
@@ -196,12 +248,13 @@ class LocalPlaylistViewModel(
                     val reloadParams = res?.first
                     val songs = res?.second
                     if (reloadParams != null && songs != null) {
+                        val visible = songs.withoutBlocked(blocked.value)
                         _uiState.update {
                             it.copy(
                                 suggestions =
                                     LocalPlaylistState.SuggestionSongs(
                                         reloadParams = reloadParams,
-                                        songs = songs,
+                                        songs = visible,
                                     ),
                             )
                         }
@@ -237,12 +290,13 @@ class LocalPlaylistViewModel(
                         val reloadParams = res?.first
                         val songs = res?.second
                         if (reloadParams != null && songs != null) {
+                            val visible = songs.withoutBlocked(blocked.value)
                             _uiState.update {
                                 it.copy(
                                     suggestions =
                                         LocalPlaylistState.SuggestionSongs(
                                             reloadParams = reloadParams,
-                                            songs = songs,
+                                            songs = visible,
                                         ),
                                 )
                             }
@@ -556,7 +610,7 @@ class LocalPlaylistViewModel(
     fun downloadFullPlaylist() {
         val id = uiState.value.id
         viewModelScope.launch {
-            val tracks = localPlaylistRepository.getFullPlaylistTracks(id = id)
+            val tracks = localPlaylistRepository.getFullPlaylistTracks(id = id).withoutBlocked(blocked.value)
             if (tracks.isEmpty()) {
                 makeToast(getString(Res.string.playlist_is_empty))
                 return@launch
@@ -581,7 +635,9 @@ class LocalPlaylistViewModel(
     /** Retries the songs of a kept playlist that are not on the phone. */
     fun downloadMissing() {
         val id = uiState.value.id
-        viewModelScope.launch { downloadUtils.downloadTracks(localPlaylistRepository.getFullPlaylistTracks(id)) }
+        viewModelScope.launch {
+            downloadUtils.downloadTracks(localPlaylistRepository.getFullPlaylistTracks(id).withoutBlocked(blocked.value))
+        }
     }
 
     /**
@@ -593,7 +649,10 @@ class LocalPlaylistViewModel(
         callback: (List<Track>) -> Unit,
     ) {
         viewModelScope.launch {
-            val tracks = localPlaylistRepository.getFullPlaylistTracks(id = uiState.value.id).toArrayListTrack()
+            val tracks =
+                localPlaylistRepository.getFullPlaylistTracks(id = uiState.value.id)
+                    .withoutBlocked(blocked.value)
+                    .toArrayListTrack()
             if (tracks.isEmpty()) makeToast(getString(Res.string.playlist_is_empty)) else callback(tracks)
             onDone()
         }
@@ -631,7 +690,9 @@ class LocalPlaylistViewModel(
     fun addAllToQueue() {
         viewModelScope.launch {
             showLoadingDialog(getString(Res.string.add_to_queue))
-            val fullTracks = localPlaylistRepository.getFullPlaylistTracks(id = uiState.value.id)
+            val fullTracks =
+                localPlaylistRepository.getFullPlaylistTracks(id = uiState.value.id)
+                    .withoutBlocked(blocked.value)
             if (fullTracks.isNotEmpty()) {
                 mediaPlayerHandler.addToQueue(fullTracks.toArrayListTrack(), from = uiState.value.title)
                 makeToast(getString(Res.string.added_to_queue))
@@ -647,6 +708,13 @@ class LocalPlaylistViewModel(
         from: Int,
         to: Int,
     ) {
+        val id = uiState.value.id
+        val raw = localPlaylistRepository.playlistTracks(id).first()
+        val blocks = blocked.value
+        val visibleIndices = raw.indices.filter { blocks.isEmpty() || !blocks.blocks(raw[it].first) }
+        if (from !in visibleIndices.indices || to !in visibleIndices.indices) return
+        val rawFrom = visibleIndices[from]
+        val rawTo = visibleIndices[to]
         val isSynced =
             uiState.value.syncState == LocalPlaylistEntity.YouTubeSyncState.Synced
         if (isSynced) {
@@ -654,9 +722,9 @@ class LocalPlaylistViewModel(
             showLoadingDialog(message = getString(Res.string.updating))
             localPlaylistRepository
                 .moveItemInSyncedPlaylist(
-                    playlistId = uiState.value.id,
-                    fromIndex = from,
-                    toIndex = to,
+                    playlistId = id,
+                    fromIndex = rawFrom,
+                    toIndex = rawTo,
                 ).collectResource(
                     onLoading = {
                         log("changeLocalPlaylistItemPosition (synced): loading")
@@ -675,9 +743,9 @@ class LocalPlaylistViewModel(
             // Unsynced playlist: local only, no loading dialog needed
             localPlaylistRepository
                 .moveItemInLocalPlaylist(
-                    playlistId = uiState.value.id,
-                    fromIndex = from,
-                    toIndex = to,
+                    playlistId = id,
+                    fromIndex = rawFrom,
+                    toIndex = rawTo,
                 ).collectResource(
                     onLoading = {
                         log("changeLocalPlaylistItemPosition (local): loading")

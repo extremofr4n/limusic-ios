@@ -20,6 +20,10 @@ AVPlayer and Apple media controls on iOS.
 
 </div>
 
+## Development candidate
+
+Status: v0.3.2 (build 7). This candidate combines the upstream iOS changes with fork playback startup and queue-recovery fixes. It requires iPhone acceptance before publication.
+
 ## Current release
 
 **[LiMusic iOS v0.3.1](https://github.com/extremofr4n/limusic-ios/releases/tag/v0.3.1)** is the current

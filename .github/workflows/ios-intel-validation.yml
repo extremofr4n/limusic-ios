@@ -29,7 +29,7 @@ jobs:
       DEVELOPER_DIR: ${{ inputs.intel_image == 'macos-26-intel' && '/Applications/Xcode_26.5.app/Contents/Developer' || '/Applications/Xcode_26.0.1.app/Contents/Developer' }}
       LIMUSIC_IOS_SDK: ${{ inputs.intel_image == 'macos-26-intel' && '26.5' || '26.0' }}
       LIMUSIC_NATIVE_OUTPUT: /tmp/limusic-intel-validation
-      LIMUSIC_REVIEWED_SOURCE: 64aacc4d7b0f710f0881bb5d5b610f989354b3f1
+      LIMUSIC_REVIEWED_SOURCE: e0aba92552c8da987d4661a6147fdc6382d79927
     steps:
       - uses: actions/checkout@v4
         with:
@@ -114,10 +114,23 @@ jobs:
           exit "$status"
 
       - name: Upload the unsigned development IPA and checksum
+        id: ipa_upload
         if: always() && steps.validation.outputs.ipa_ready == 'true'
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: Limusic-iOS-v0.3.1-Intel-UNVERIFIED
+          name: Limusic-iOS-v0.3.2-Intel-UNVERIFIED
+          path: ${{ env.LIMUSIC_NATIVE_OUTPUT }}/ipa/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - name: Retry the IPA upload on a transient artifact service failure
+        id: ipa_upload_retry
+        if: always() && steps.validation.outputs.ipa_ready == 'true' && steps.ipa_upload.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Limusic-iOS-v0.3.2-Intel-UNVERIFIED-retry
           path: ${{ env.LIMUSIC_NATIVE_OUTPUT }}/ipa/
           if-no-files-found: error
           compression-level: 0
@@ -141,5 +154,6 @@ jobs:
             ${{ env.LIMUSIC_NATIVE_OUTPUT }}/swift-features/*/*.txt
             ${{ env.LIMUSIC_NATIVE_OUTPUT }}/swift-features/*/*.json
             ${{ env.LIMUSIC_NATIVE_OUTPUT }}/*/kotlin-results/TEST-*.xml
+            ${{ steps.ipa_upload.outcome == 'failure' && steps.ipa_upload_retry.outcome == 'failure' && format('{0}/ipa/', env.LIMUSIC_NATIVE_OUTPUT) || '' }}
           if-no-files-found: warn
           retention-days: 7

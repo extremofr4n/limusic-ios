@@ -169,6 +169,28 @@ final class CrossfadeTests: XCTestCase {
         XCTAssertNil(probe.error)
     }
 
+
+    @MainActor func testManualSelectionPromotesNativeQueueWithoutRestart() async throws {
+        continueAfterFailure = false
+        assertIsolatedAudioHost()
+        let url = try audioFixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let probe = NativeAudioEffectsKt.createNativePlayerProbe(crossfade: false, nativeQueue: true)
+        defer { probe.close(); try? AVAudioSession.sharedInstance().setActive(false) }
+        probe.start(url: url.absoluteString)
+        try await waitForPlayback { probe.standbyUsesNativeQueue }
+        let expected = try XCTUnwrap(probe.standbyItem)
+        probe.selectSecond()
+        try await waitForPlayback { probe.position >= 100 }
+        XCTAssertEqual(probe.index, 1)
+        XCTAssertEqual(probe.transitions, 2)
+        XCTAssertTrue(probe.activeItem === expected)
+        let position = probe.position
+        try await waitForPlayback { probe.position >= position + 100 }
+        XCTAssertTrue(probe.activeItem === expected)
+        XCTAssertNil(probe.error)
+    }
+
     @MainActor func testOverlongAACEndsAtItsAudioTrackAndStopsOnce() async throws {
         continueAfterFailure = false
         assertIsolatedAudioHost()
